@@ -32,6 +32,11 @@ export function fmt(v: unknown, format?: Format): string {
       return String(v);
   }
 }
+/** A column or field name as a label: underscores become spaces, the first letter is capitalised, the rest is left as written. */
+export function labelOf(field: string): string {
+  const t = field.replace(/_/g, ' ').trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
 export function isNumericColumn(q: QueryResult, i: number): boolean {
   let seen = false;
   for (const r of q.rows) { const v = r[i]; if (v == null) continue; if (typeof v !== 'number') return false; seen = true; }
@@ -53,7 +58,7 @@ export function mix(a: string, b: string, t: number): string {
 /** Dark or light ink for text set on a filled cell. */
 export function inkOn(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#111111' : '#ffffff';
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? 'var(--data-ink-dark)' : 'var(--data-ink-light)';
 }
 export function toCsv(headers: string[], rows: unknown[][]): string {
   const cell = (v: unknown) => {

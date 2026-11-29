@@ -132,7 +132,7 @@ export function updateType(ctx: Ctx, id: number, patch: Partial<TypeInput> & { a
       for (const key of Object.keys(before.schema.properties)) {
         if (!(key in schema.properties)) {
           const used = get<{ n: number }>(ctx.db, `SELECT count(*) n FROM sample WHERE type_id = ? AND json_extract(fields, '$.' || ?) IS NOT NULL`, id, key)!.n;
-          if (used > 0) throw bad(`Field "${key}" holds data on ${used} sample(s) and cannot be removed`);
+          if (used > 0) throw bad(`Field "${key}" holds data on ${used} ${used === 1 ? 'sample' : 'samples'} and cannot be removed`);
         }
       }
     }
@@ -463,7 +463,7 @@ export function aliquot(ctx: Ctx, parentId: number, input: AliquotInput): Sample
       const loc = getLocation(ctx.db, input.location_id);
       if (loc.grid_rows) {
         const free = freeSlots(ctx.db, loc.id);
-        if (free.length < count) throw bad(`"${loc.name}" has ${free.length} free position(s), ${count} needed`);
+        if (free.length < count) throw bad(`"${loc.name}" has ${free.length} free ${free.length === 1 ? 'slot' : 'slots'}, ${count} needed`);
         slots = free.slice(0, count);
       }
     }

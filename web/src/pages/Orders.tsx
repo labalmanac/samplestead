@@ -36,7 +36,7 @@ export function OrdersPage() {
                 <td>{o.supplier}<div className="muted small">{o.catalog_number}</div></td>
                 <td className="num">{o.quantity != null ? `${fmtNumber(o.quantity)} ${o.unit ?? ''}` : ''}</td>
                 <td className="small">{o.requested_by_name ?? ''}<div className="muted">{o.requested_at.slice(0, 10)}</div></td>
-                <td><span className={`badge ${BADGE[o.status]}`}>{o.status}</span>{o.received_code && <div className="small"><a href={href.sample(o.received_code)}>{o.received_code}</a></div>}{o.status === 'ordered' && o.ordered_at && <div className="muted small">{o.ordered_at.slice(0, 10)}</div>}</td>
+                <td><span className={`badge ${BADGE[o.status]}`}>{o.status}</span>{o.received_code && <div className="small"><a className="code" href={href.sample(o.received_code)}>{o.received_code}</a></div>}{o.status === 'ordered' && o.ordered_at && <div className="muted small">{o.ordered_at.slice(0, 10)}</div>}</td>
                 <td className="right nowrap">
                   {o.status === 'requested' && <button className="sm" onClick={() => void set(o, 'ordered', 'Marked as ordered')}>Mark ordered</button>}
                   {(o.status === 'requested' || o.status === 'ordered') && <> <button className="sm primary" onClick={() => setReceive(o)}>Receive</button> <button className="sm ghost" onClick={() => { if (window.confirm(`Cancel the order for ${o.name}?`)) void set(o, 'cancelled', 'Cancelled'); }}>Cancel</button></>}

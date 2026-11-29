@@ -172,7 +172,7 @@ export function confirmProposal(ctx: Ctx, id: number): Proposal {
     tx(ctx.db, () => {
       const rows = perform({ ...ctx, via: 'agent' }, p.kind, p.payload);
       audit({ ...ctx, via: 'agent' }, 'confirm_proposal', 'proposal', id, null, { kind: p.kind, summary: p.summary, changes: rows.length });
-      run(ctx.db, `UPDATE app_proposal SET status = 'applied', result = ?, resolved_at = ? WHERE id = ?`, `${rows.length} change(s) applied`, now(), id);
+      run(ctx.db, `UPDATE app_proposal SET status = 'applied', result = ?, resolved_at = ? WHERE id = ?`, `${rows.length} ${rows.length === 1 ? 'change' : 'changes'} applied`, now(), id);
     });
   } catch (e) {
     run(ctx.db, `UPDATE app_proposal SET status = 'failed', result = ?, resolved_at = ? WHERE id = ?`, toMessage(e).slice(0, 500), now(), id);

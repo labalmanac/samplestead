@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Field, Loc, LocationPick, Modal, Page, SampleType, SchemaFields, Status, attempt, go, href, useLoad } from '../ui';
 import { fmtNumber } from '../views/format';
+import { Icon } from '../brand/icons';
 
 export interface SampleRow { id: number; code: string; name: string; type_id: number; type: string; status: string; location_id: number | null; position: string | null; quantity: number | null; unit: string | null; lot: string | null; expires_on: string | null; parent_code: string | null; fields: Record<string, unknown>; location_path: string; created_at: string }
 export const STATUSES = ['available', 'in_use', 'depleted', 'discarded'];
@@ -68,11 +69,11 @@ export function SamplesPage({ query }: { query: URLSearchParams }) {
   const extra = type ? Object.entries(type.schema.properties).slice(0, 4) : [];
   const head = (key: string, label: string, cls = '') => {
     const [k, d] = sort.split(':');
-    return <th className={`sortable ${cls}`} onClick={() => setSort(k === key && d === 'asc' ? `${key}:desc` : `${key}:asc`)}>{label}{k === key ? (d === 'asc' ? ' ↑' : ' ↓') : ''}</th>;
+    return <th className={`sortable ${cls}`} onClick={() => setSort(k === key && d === 'asc' ? `${key}:desc` : `${key}:asc`)}>{label}{k === key ? <Icon name={d === 'asc' ? 'up' : 'down'} /> : null}</th>;
   };
   const allOn = rows.length > 0 && rows.every((r) => sel.has(r.id));
   const ids = [...sel];
-  const bulkStatus = async (s: string) => { if (await attempt(() => api.post('/samples/bulk', { ids, patch: { status: s } }), `${ids.length} sample(s) marked ${s.replace('_', ' ')}`)) { setSel(new Set()); list.reload(); } };
+  const bulkStatus = async (s: string) => { if (await attempt(() => api.post('/samples/bulk', { ids, patch: { status: s } }), `${ids.length} ${ids.length === 1 ? 'sample' : 'samples'} marked ${s.replace('_', ' ')}`)) { setSel(new Set()); list.reload(); } };
   return (
     <Page title="Samples" sub={list.data ? `${list.data.total} sample${list.data.total === 1 ? '' : 's'}${status ? '' : ', not counting discarded ones'}` : undefined}
       actions={<>
@@ -109,7 +110,7 @@ export function SamplesPage({ query }: { query: URLSearchParams }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td><input type="checkbox" aria-label={`Select ${r.code}`} checked={sel.has(r.id)} onChange={() => setSel((s) => { const n = new Set(s); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n; })} /></td>
-                  <td className="nowrap"><a href={href.sample(r.code)}><b>{r.code}</b></a></td>
+                  <td className="nowrap"><a className="code" href={href.sample(r.code)}>{r.code}</a></td>
                   <td>{r.name}{r.parent_code && <span className="muted small"> from {r.parent_code}</span>}</td>
                   <td>{r.type}</td><td><Status value={r.status} /></td>
                   {extra.map(([k]) => <td key={k}>{r.fields[k] == null ? '' : String(r.fields[k])}</td>)}

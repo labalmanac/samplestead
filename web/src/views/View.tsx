@@ -1,10 +1,11 @@
 import { ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, FitResult, Format, QueryResult, ViewData } from '../../../src/shared/viewspec';
 import { PLATE_DIMS } from '../../../src/shared/viewspec';
+import { Icon } from '../brand/icons';
 import { Markdown } from '../md';
 import { BoxData, BoxGrid } from './BoxGrid';
 import { chartSpec, doseResponseSpec } from './chart';
-import { cssVar, downloadText, fmt, fmtDate, fmtNumber, inkOn, isNumericColumn, mix, toCsv } from './format';
+import { cssVar, downloadText, fmt, fmtDate, fmtNumber, inkOn, isNumericColumn, labelOf, mix, toCsv } from './format';
 
 export type LinkKind = 'sample' | 'entry' | 'protocol' | 'result_set' | 'location';
 /** How a view links to records. The web app gives routes; the MCP view gives none, so codes stay plain text. */
@@ -14,7 +15,8 @@ export const ViewEnvProvider = Env.Provider;
 
 function RecordLink({ kind, value, children }: { kind: LinkKind; value: string | number; children?: ReactNode }) {
   const href = useContext(Env).href(kind, value);
-  return href ? <a href={href}>{children ?? String(value)}</a> : <>{children ?? String(value)}</>;
+  const cls = kind === 'sample' && children == null ? 'code' : undefined;
+  return href ? <a className={cls} href={href}>{children ?? String(value)}</a> : <span className={cls}>{children ?? String(value)}</span>;
 }
 
 /* ───────── charts ───────── */
@@ -83,7 +85,7 @@ export function DataTable({ q, columns, pageSize = 15, name = 'table' }: { q: Qu
         <table>
           <thead><tr>{cols.map((c) => (
             <th key={c.field} className={`sortable${c.numeric ? ' num' : ''}`} onClick={() => { setSort((s) => (s && s.i === c.i ? (s.dir === 1 ? { i: c.i, dir: -1 } : null) : { i: c.i, dir: 1 })); setPage(0); }} aria-sort={sort?.i === c.i ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-              {c.label ?? c.field.replace(/_/g, ' ')}{sort?.i === c.i ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}
+              {c.label ?? labelOf(c.field)}{sort?.i === c.i ? <Icon name={sort.dir === 1 ? 'up' : 'down'} /> : null}
             </th>))}</tr></thead>
           <tbody>{shown.map((r, ri) => <tr key={ri}>{cols.map((c) => <td key={c.field} className={c.numeric ? 'num' : ''}><Cell v={r[c.i]} format={c.format} /></td>)}</tr>)}</tbody>
         </table>
@@ -150,7 +152,7 @@ function Plate({ b, q }: { b: Extract<Block, { type: 'plate' }>; q: QueryResult 
           ])}
         </div>
       </div>
-      <div className="ramp"><span>{vals.length ? fmtNumber(Math.min(...vals)) : ''}</span><i /><span>{vals.length ? fmtNumber(Math.max(...vals)) : ''}</span><span>{b.value}{log ? ' (log scale)' : ''}</span></div>
+      <div className="ramp"><span>{vals.length ? fmtNumber(Math.min(...vals)) : ''}</span><i /><span>{vals.length ? fmtNumber(Math.max(...vals)) : ''}</span><span className="what">{labelOf(b.value)}{log ? ' (log scale)' : ''}</span></div>
       <div className="hover-read" aria-live="polite">{hover ?? `${wells.size} of ${b.size} wells have a value. Point at a well to read it.`}</div>
     </div>
   );
@@ -165,7 +167,7 @@ export function LineageTree({ data }: { data: { root_id: number; nodes: LNode[] 
     const children = kids.get(n.id) ?? [];
     return (
       <li key={n.id}>
-        <span className={`node${n.focus ? ' focus' : ''}`}><b><RecordLink kind="sample" value={n.code} /></b><span>{n.name}</span><span className={`badge ${n.status}`}>{n.status.replace('_', ' ')}</span></span>
+        <span className={`node${n.focus ? ' focus' : ''}`}><RecordLink kind="sample" value={n.code} /><span>{n.name}</span><span className={`badge ${n.status}`}>{n.status.replace('_', ' ')}</span></span>
         {children.length > 0 && <ul>{children.map(render)}</ul>}
       </li>
     );
@@ -231,7 +233,7 @@ function RecordCard({ kind, record }: { kind: string; record: any }) {
     const props: Record<string, { title?: string; unit?: string }> = record.type?.schema?.properties ?? {};
     return (
       <div>
-        <div className="row" style={{ marginBottom: 8 }}><b><RecordLink kind="sample" value={record.code} /></b><span>{record.name}</span><span className={`badge ${record.status}`}>{String(record.status).replace('_', ' ')}</span><span className="muted">{record.type?.name}</span></div>
+        <div className="row" style={{ marginBottom: 8 }}><RecordLink kind="sample" value={record.code} /><b>{record.name}</b><span className={`badge ${record.status}`}>{String(record.status).replace('_', ' ')}</span><span className="muted">{record.type?.name}</span></div>
         <dl className="kv">
           {record.location_path && <><dt>Location</dt><dd>{record.location_path}{record.position ? `, slot ${record.position}` : ''}</dd></>}
           {record.quantity != null && <><dt>Quantity</dt><dd>{fmtNumber(record.quantity)} {record.unit ?? ''}</dd></>}
@@ -268,7 +270,7 @@ function DoseResponse({ b, fits }: { b: Extract<Block, { type: 'dose_response' }
       <VegaChart spec={spec} />
       <div className="table-wrap" style={{ marginTop: 8 }}>
         <table>
-          <thead><tr><th>{b.group ?? 'Series'}</th><th className="num">IC50</th><th className="num">Hill slope</th><th className="num">Top</th><th className="num">Bottom</th><th className="num">R²</th><th className="num">Points</th><th>Fit</th></tr></thead>
+          <thead><tr><th>{labelOf(b.group ?? 'Series')}</th><th className="num">IC50</th><th className="num">Hill slope</th><th className="num">Top</th><th className="num">Bottom</th><th className="num">R²</th><th className="num">Points</th><th>Fit</th></tr></thead>
           <tbody>{fits.map((f) => (
             <tr key={f.group}>
               <td>{f.group || 'all'}</td>
@@ -314,7 +316,7 @@ function BlockView({ b, data, queries, viewTitle }: { b: Block; data: Record<str
     case 'record': return <RecordCard kind={b.kind} record={data!.record} />;
     case 'history': return <HistoryList rows={data!.history as AuditRow[]} />;
     case 'dose_response': return <DoseResponse b={b} fits={data!.fits as FitResult[]} />;
-    case 'callout': return <div className={`callout ${b.tone}`}><span aria-hidden>{b.tone === 'warning' ? '⚠' : b.tone === 'success' ? '✓' : 'ℹ'}</span><span>{b.text}</span></div>;
+    case 'callout': return <div className={`callout ${b.tone}`}><Icon name={b.tone === 'warning' ? 'warning' : b.tone === 'success' ? 'check' : 'info'} /><span>{b.text}</span></div>;
   }
 }
 

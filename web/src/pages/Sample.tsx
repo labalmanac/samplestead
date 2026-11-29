@@ -47,7 +47,7 @@ export function SamplePage({ refOrId }: { refOrId: string }) {
               {log.data && log.data.thaw_count > 0 && <><dt>Freeze-thaw cycles</dt><dd>{log.data.thaw_count}</dd></>}
               {d.lot && <><dt>Lot</dt><dd>{d.lot}</dd></>}
               {d.expires_on && <><dt>Expires on</dt><dd>{d.expires_on}</dd></>}
-              {d.parent && <><dt>Derived from</dt><dd><a href={href.sample(d.parent.code)}>{d.parent.code}</a> {d.parent.name}</dd></>}
+              {d.parent && <><dt>Derived from</dt><dd><a className="code" href={href.sample(d.parent.code)}>{d.parent.code}</a> {d.parent.name}</dd></>}
               {Object.entries(props).map(([k, def]) => <span key={k} style={{ display: 'contents' }}><dt>{def.title ?? k}</dt><dd>{d.fields[k] == null || d.fields[k] === '' ? <span className="muted">–</span> : `${fmt(d.fields[k])}${def.unit ? ` ${def.unit}` : ''}`}</dd></span>)}
               {d.notes && <><dt>Notes</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{d.notes}</dd></>}
             </dl>
@@ -96,7 +96,7 @@ export function SamplePage({ refOrId }: { refOrId: string }) {
 
 function AliquotModal({ sample, locations, onClose, onDone }: { sample: any; locations: Loc[]; onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState({ count: 4, quantity_each: null as number | null, unit: sample.unit ?? '', location_id: sample.location_id as number | null, deduct_from_parent: false });
-  const save = async () => { const r = await attempt(() => api.post(`/samples/${sample.id}/aliquot`, { ...f, unit: f.unit || null }), `${f.count} aliquot(s) created`); if (r) onDone(); };
+  const save = async () => { const r = await attempt(() => api.post(`/samples/${sample.id}/aliquot`, { ...f, unit: f.unit || null }), `${f.count} ${Number(f.count) === 1 ? 'aliquot' : 'aliquots'} created`); if (r) onDone(); };
   return (
     <Modal title={`Aliquot ${sample.code}`} onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()}>Create aliquots</button></>}>
       <p className="muted">Each aliquot becomes its own sample, linked to {sample.code} as its parent, and takes the next free slots in the chosen box.</p>

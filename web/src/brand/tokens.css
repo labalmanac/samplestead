@@ -1,0 +1,80 @@
+/*
+ * samplestead design tokens. This file is the only place a colour, a font, a radius or a size is defined.
+ * Everything else refers to these names. The reasoning behind each value is in docs/brand.md.
+ */
+:root {
+  color-scheme: light;
+
+  /* paper and ink */
+  --bg: #f4f2ec;            /* paper: the page */
+  --surface: #fdfcf9;       /* sheet: anything that holds records */
+  --surface-2: #ebe8df;     /* well: empty slots, hover, code blocks */
+  --border: #d9d5c9;        /* hairline rule */
+  --border-strong: #b3ae9f; /* control outline, connectors */
+  --text: #17201f;          /* ink */
+  --text-2: #55605d;        /* second ink: labels, captions */
+  --text-3: #66706d;        /* third ink: hints, empty marks */
+  --rule-ink: #17201f;      /* the heavy rule over a table or a readout */
+
+  /* petrol: the one brand colour. Links, focus, the thing you selected */
+  --accent: #0b5a66;
+  --accent-ink: #fdfcf9;
+  --accent-soft: #dcebec;
+
+  /* state. Always paired with a mark shape and a word, never colour alone */
+  --good: #2f7d3b; --good-text: #23622d; --good-soft: #e3efe2;
+  --warning: #c98a12; --warning-text: #7a5200; --warning-soft: #f7ecd2;
+  --serious: #d9562b;
+  --critical: #c8372d; --critical-text: #a32820; --critical-soft: #f8e4e0;
+
+  /* data: eight series in a fixed order, one sequential ramp */
+  --grid: #e6e2d8;
+  --s1: #0082a0; --s2: #d9562b; --s3: #7a5bc4; --s4: #6b8f1f; --s5: #2f6fd0; --s6: #c2478f; --s7: #c9930a; --s8: #1f9d78;
+  --seq-lo: #d5e8ea; --seq-hi: #063f49;
+  --data-ink-dark: #17201f; --data-ink-light: #fdfcf9; /* text set on a filled well or cell, same in both themes */
+  --scrim: rgba(23, 32, 31, .45);
+
+  /* shape */
+  --radius: 3px;            /* sheets, views, dialogs */
+  --radius-ctl: 2px;        /* buttons, inputs, slots */
+  --shadow: 0 6px 20px rgba(23, 32, 31, .14); /* only for things that float: menus, dialogs */
+
+  /* type */
+  --font: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-micro: 11px; --fs-small: 12.5px; --fs-body: 14px; --fs-h2: 14px; --fs-h1: 19px; --fs-readout: 22px;
+
+  /* space: a 4px step */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111615; --surface: #171c1b; --surface-2: #212827; --border: #2e3635; --border-strong: #4a5452;
+    --text: #e9ece8; --text-2: #a1aaa6; --text-3: #7f8985; --rule-ink: #a1aaa6;
+    --accent: #6cc3d1; --accent-ink: #0c1f22; --accent-soft: #16343a;
+    --good: #4fa85c; --good-text: #6cc57a; --good-soft: #17301c;
+    --warning: #d9a52a; --warning-text: #e3b54a; --warning-soft: #362b0e;
+    --serious: #e8693f;
+    --critical: #e0564b; --critical-text: #f08f86; --critical-soft: #3a1a17;
+    --grid: #262d2c;
+    --s1: #1f9db5; --s2: #e8693f; --s3: #9c84e6; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
+    --seq-lo: #15343a; --seq-hi: #9bd8e2;
+    --shadow: 0 6px 20px rgba(0, 0, 0, .5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111615; --surface: #171c1b; --surface-2: #212827; --border: #2e3635; --border-strong: #4a5452;
+  --text: #e9ece8; --text-2: #a1aaa6; --text-3: #7f8985; --rule-ink: #a1aaa6;
+  --accent: #6cc3d1; --accent-ink: #0c1f22; --accent-soft: #16343a;
+  --good: #4fa85c; --good-text: #6cc57a; --good-soft: #17301c;
+  --warning: #d9a52a; --warning-text: #e3b54a; --warning-soft: #362b0e;
+  --serious: #e8693f;
+  --critical: #e0564b; --critical-text: #f08f86; --critical-soft: #3a1a17;
+  --grid: #262d2c;
+  --s1: #1f9db5; --s2: #e8693f; --s3: #9c84e6; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
+  --seq-lo: #15343a; --seq-hi: #9bd8e2;
+  --shadow: 0 6px 20px rgba(0, 0, 0, .5);
+}

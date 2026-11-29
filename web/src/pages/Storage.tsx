@@ -85,7 +85,7 @@ export function StoragePage({ id }: { id: number | null }) {
                     <h3>Samples here and below ({inside.data?.total ?? 0})</h3>
                     {inside.data && inside.data.rows.length > 0 ? (
                       <div className="table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Where</th><th>Status</th></tr></thead>
-                        <tbody>{inside.data.rows.map((s) => <tr key={s.id}><td><a href={href.sample(s.code)}><b>{s.code}</b></a></td><td>{s.name}</td><td>{s.type}</td><td className="small">{s.location_path.replace(`${cur.path} / `, '').replace(cur.path, 'here')}{s.position ? ` · ${s.position}` : ''}</td><td><Status value={s.status} /></td></tr>)}</tbody></table></div>
+                        <tbody>{inside.data.rows.map((s) => <tr key={s.id}><td><a className="code" href={href.sample(s.code)}>{s.code}</a></td><td>{s.name}</td><td>{s.type}</td><td className="small">{s.location_path.replace(`${cur.path} / `, '').replace(cur.path, 'here')}{s.position ? ` · ${s.position}` : ''}</td><td><Status value={s.status} /></td></tr>)}</tbody></table></div>
                     ) : <div className="muted">Nothing stored here.</div>}
                   </div>
                 </>

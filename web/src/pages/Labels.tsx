@@ -13,7 +13,7 @@ function Qr({ text }: { text: string }) {
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
     return { n, path: d };
   }, [text]);
-  return <svg viewBox={`-1 -1 ${n + 2} ${n + 2}`} shapeRendering="crispEdges" role="img" aria-label={`QR code for ${text}`}><rect x={-1} y={-1} width={n + 2} height={n + 2} fill="#fff" /><path d={path} fill="#000" /></svg>;
+  return <svg viewBox={`-1 -1 ${n + 2} ${n + 2}`} shapeRendering="crispEdges" role="img" aria-label={`QR code for ${text}`}><rect x={-1} y={-1} width={n + 2} height={n + 2} fill="white" /><path d={path} fill="black" /></svg>;
 }
 
 export function LabelsPage({ ids }: { ids: string }) {

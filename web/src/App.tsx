@@ -18,6 +18,7 @@ import { SamplesPage } from './pages/Samples';
 import { SettingsPage } from './pages/Settings';
 import { StoragePage } from './pages/Storage';
 import { TypesPage } from './pages/Types';
+import { Icon, IconName, Wordmark } from './brand/icons';
 import { LlmState, Me, Toasts, href, useRoute } from './ui';
 import { ViewEnvProvider } from './views/View';
 
@@ -25,20 +26,12 @@ interface AppState { version: string; setup_needed: boolean; user: Me | null; ll
 const Session = createContext<{ me: Me; llm: LlmState; refresh: () => void }>(null as never);
 export const useSession = () => useContext(Session);
 
-const ICON: Record<string, string> = {
-  today: 'M3 9l7-6 7 6v8h-5v-5H8v5H3z', scan: 'M3 7V4h3M14 4h3v3M17 13v3h-3M6 16H3v-3M6 8v4M9 8v4M12 8v4M14.5 8v4', orders: 'M3 4h2l2 9h8l2-6H6M8 16.5h.01M14 16.5h.01',
-  ask: 'M3 4h14v9H9l-4 3v-3H3z', dash: 'M3 3h6v6H3zM11 3h6v4h-6zM11 9h6v8h-6zM3 11h6v6H3z', samples: 'M7 2h6v2l-1 1v4l4 7a1 1 0 0 1-1 2H5a1 1 0 0 1-1-2l4-7V5L7 4z',
-  storage: 'M3 3h14v4H3zM3 8h14v4H3zM3 13h14v4H3z', inventory: 'M3 6l7-3 7 3v8l-7 3-7-3zM3 6l7 3 7-3M10 9v8', notebook: 'M5 2h10v16H5zM8 6h4M8 9h4M8 12h2',
-  protocols: 'M4 4h12M4 8h12M4 12h8M4 16h6', results: 'M3 17V7M8 17V3M13 17v-6M18 17V9', import: 'M10 3v9M6 8l4 4 4-4M4 16h12', types: 'M3 5h6v4H3zM11 5h6v4h-6zM3 12h6v4H3zM11 12h6v4h-6z',
-  audit: 'M10 2l6 3v5c0 4-3 7-6 8-3-1-6-4-6-8V5zM7 10l2 2 4-4', settings: 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM10 2v3M10 15v3M2 10h3M15 10h3M4.5 4.5l2 2M13.5 13.5l2 2M4.5 15.5l2-2M13.5 6.5l2-2',
-};
-const Ico = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
-
-const NAV: ([string, string, string] | null)[] = [
-  ['today', 'Today', 'today'], ['ask', 'Ask', 'ask'], ['dashboards', 'Dashboards', 'dash'], null,
-  ['samples', 'Samples', 'samples'], ['scan', 'Scan', 'scan'], ['storage', 'Storage', 'storage'], ['inventory', 'Inventory', 'inventory'], ['orders', 'Orders', 'orders'], null,
-  ['notebook', 'Notebook', 'notebook'], ['protocols', 'Protocols', 'protocols'], ['results', 'Results', 'results'], null,
-  ['import', 'Import', 'import'], ['types', 'Sample types', 'types'], ['audit', 'History', 'audit'], ['settings', 'Settings', 'settings'],
+type NavItem = [route: string, label: string, icon: IconName];
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: 'bench', items: [['today', 'Today', 'today'], ['ask', 'Ask', 'ask'], ['dashboards', 'Dashboards', 'dash'], ['scan', 'Scan', 'scan']] },
+  { group: 'stock', items: [['samples', 'Samples', 'samples'], ['storage', 'Storage', 'storage'], ['inventory', 'Inventory', 'inventory'], ['orders', 'Orders', 'orders']] },
+  { group: 'records', items: [['notebook', 'Notebook', 'notebook'], ['protocols', 'Protocols', 'protocols'], ['results', 'Results', 'results'], ['audit', 'History', 'audit']] },
+  { group: 'setup', items: [['import', 'Import', 'import'], ['types', 'Sample types', 'types'], ['settings', 'Settings', 'settings']] },
 ];
 
 function GlobalSearch() {
@@ -52,8 +45,8 @@ function GlobalSearch() {
   }, [q]);
   const link = (h: (typeof hits)[number]) => (h.kind === 'sample' ? href.sample(h.code ?? h.ref_id) : h.kind === 'entry' ? href.entry(h.ref_id) : href.protocol(h.ref_id));
   return (
-    <div className="topsearch" style={{ margin: '0 4px 10px' }}>
-      <input type="search" placeholder="Search everything" aria-label="Search samples, entries and protocols" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+    <div className="topsearch">
+      <input type="search" placeholder="Search the lab" aria-label="Search samples, entries and protocols" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
       {open && q.trim().length >= 2 && (
         <div className="search-pop">
           {hits.length === 0 && <div className="empty">No matches</div>}
@@ -69,15 +62,20 @@ function Shell({ state, children, section }: { state: AppState; children: ReactN
   return (
     <div className="shell">
       <aside className="side no-print">
-        <a className="brand" href="#/today"><img src="/favicon.svg" alt="" />samplestead</a>
+        <a className="brand" href="#/today"><Wordmark /></a>
         <GlobalSearch />
-        <nav className="nav" aria-label="Main">
-          {NAV.map((n, i) => (n ? <a key={n[0]} href={`#/${n[0]}`} className={section === n[0] ? 'on' : ''} aria-current={section === n[0] ? 'page' : undefined}><Ico d={ICON[n[2]]} />{n[1]}</a> : <div key={i} className="nav-sep" />))}
+        <nav aria-label="Main">
+          {NAV.map((g) => (
+            <div key={g.group} className="nav" role="group" aria-label={g.group}>
+              <div className="nav-group" aria-hidden>{g.group}</div>
+              {g.items.map(([route, label, icon]) => <a key={route} href={`#/${route}`} className={section === route ? 'on' : ''} aria-current={section === route ? 'page' : undefined}><Icon name={icon} />{label}</a>)}
+            </div>
+          ))}
         </nav>
         <div className="side-foot">
-          <div><b style={{ color: 'var(--text)' }}>{me.display_name}</b></div>
+          <div className="who">{me.display_name}</div>
           <div className="row" style={{ justifyContent: 'space-between' }}><span>{me.role}</span><button className="ghost sm" onClick={() => api.post('/logout').finally(() => window.location.reload())}>Sign out</button></div>
-          <div style={{ marginTop: 6 }}>version {state.version}</div>
+          <div className="version">v{state.version}</div>
         </div>
       </aside>
       <main className="main">{children}</main>

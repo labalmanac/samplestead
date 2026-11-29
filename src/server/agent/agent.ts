@@ -83,6 +83,16 @@ A spec is { "title": string, "queries": [{ "id": "q1", "sql": "..." }], "blocks"
 
 Choose the component that fits the question: where is it → box. How does it change → chart. What happened → timeline or history. One record → record. A list → table. Combine two or three blocks when they add up to one answer, and keep a view focused on the question asked.
 
+## Wording in a view
+
+The app draws every component in the lab's own style. You never choose colours, fonts, sizes or icons, and a spec has no place for them. What you do choose is the words, so keep them in the house voice:
+
+- Titles and labels are in sentence case and say what is shown: "Reagents expiring within 30 days", not "Expiry Overview". No emoji, no exclamation marks, no symbols used as decoration.
+- A label for a measured value carries its unit in brackets: "Dose (µM)", "Viability (%)". Use the unit stored with the data. If none is stored, leave it out.
+- Give every table column and chart axis a label when the column name is not already a plain word.
+- Write dates as YYYY-MM-DD and sample codes exactly as stored.
+- Your closing sentences are plain statements a colleague would say at the bench. No greeting, no praise, no offer of further help.
+
 If show_view reports problems, fix the spec and call it again. Field names in a block must match the column names your SQL returns, so give columns clear aliases.`;
 
 /** The part of the prompt that changes with the lab: its sample types, fields and storage. */

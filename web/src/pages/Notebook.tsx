@@ -4,6 +4,7 @@ import { Markdown } from '../md';
 import { useSession } from '../App';
 import { Field, Loading, Modal, Page, SampleSearch, Status, Tabs, attempt, go, href, toast, toastError, today, useLoad } from '../ui';
 import { HistoryList } from '../views/View';
+import { Icon } from '../brand/icons';
 
 const linkCode = (code: string) => href.sample(code);
 
@@ -22,7 +23,7 @@ export function Attachments({ ownerKind, ownerId, readOnly }: { ownerKind: 'entr
       {list.data?.map((a) => (
         <div key={a.id} className="row">
           <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a><span className="muted small">{size(a.size)} · {a.created_at.slice(0, 10)}</span>
-          {a.mime.startsWith('image/') && a.mime !== 'image/svg+xml' && <img src={`/api/attachments/${a.id}`} alt={a.filename} style={{ maxHeight: 60, borderRadius: 4, border: '1px solid var(--border)' }} />}
+          {a.mime.startsWith('image/') && a.mime !== 'image/svg+xml' && <img src={`/api/attachments/${a.id}`} alt={a.filename} style={{ maxHeight: 60, borderRadius: 'var(--radius-ctl)', border: '1px solid var(--border)' }} />}
         </div>
       ))}
       {!readOnly && <div><input ref={input} type="file" multiple aria-label="Attach files" onChange={(e) => void add(e.target.files)} /><div className="muted small">Up to 50 MB each. Files cannot be removed once attached, so the record stays complete.</div></div>}
@@ -196,7 +197,7 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
           <div className="card col" style={{ gap: 8 }}>
             <h2 style={{ margin: 0 }}>Samples used</h2>
             {f.samples.length === 0 && <div className="muted">None linked.</div>}
-            {f.samples.map((s) => <div key={s.id} className="row"><a href={href.sample(s.code)}><b>{s.code}</b></a><span className="grow">{s.name}</span>{!locked && <button className="ghost sm" aria-label={`Remove ${s.code}`} onClick={() => upd({ samples: f.samples.filter((x) => x.id !== s.id) })}>✕</button>}</div>)}
+            {f.samples.map((s) => <div key={s.id} className="row"><a className="code" href={href.sample(s.code)}>{s.code}</a><span className="grow">{s.name}</span>{!locked && <button className="ghost sm" aria-label={`Remove ${s.code}`} onClick={() => upd({ samples: f.samples.filter((x) => x.id !== s.id) })}><Icon name="close" /></button>}</div>)}
             {!locked && <SampleSearch exclude={f.samples.map((s) => s.id)} onPick={(s) => upd({ samples: [...f.samples, s] })} />}
           </div>
           {usedProtocol && (

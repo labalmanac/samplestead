@@ -4,6 +4,7 @@ import { api } from '../api';
 import { Loading, Page, attempt, go, useLoad } from '../ui';
 import { STARTER_SPEC, SpecEditor } from '../views/SpecEditor';
 import { View } from '../views/View';
+import { Icon } from '../brand/icons';
 
 interface Pin { id: number; title: string; spec: ViewSpec }
 interface Board { id: number; name: string; views: Pin[] }
@@ -45,8 +46,8 @@ export function DashboardsPage({ id }: { id: number | null }) {
           {b.views.length === 0 && <div className="card empty">Nothing is pinned here yet. Ask a question and use Pin on the answer, or write a view by hand.</div>}
           {b.views.map((p, i) => (
             <PinnedView key={p.id} pin={p} tick={tick} actions={<span className="row no-print">
-              <button className="sm ghost" disabled={i === 0} onClick={() => void move(i, -1)} aria-label="Move up">↑</button>
-              <button className="sm ghost" disabled={i === b.views.length - 1} onClick={() => void move(i, 1)} aria-label="Move down">↓</button>
+              <button className="sm ghost" disabled={i === 0} onClick={() => void move(i, -1)} aria-label="Move up"><Icon name="up" /></button>
+              <button className="sm ghost" disabled={i === b.views.length - 1} onClick={() => void move(i, 1)} aria-label="Move down"><Icon name="down" /></button>
               <button className="sm ghost" onClick={() => setEdit(p)}>Edit</button>
               <button className="sm ghost" onClick={async () => { if (!window.confirm(`Remove "${p.title}" from this dashboard?`)) return; await attempt(() => api.del(`/pins/${p.id}`)); board.reload(); }}>Unpin</button>
             </span>} />

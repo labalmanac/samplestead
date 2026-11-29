@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSession } from '../App';
 import { api } from '../api';
 import { Field, FieldDef, Loading, Modal, Page, SampleType, attempt, useLoad } from '../ui';
+import { Icon } from '../brand/icons';
 
 interface Row { key: string; title: string; kind: string; options: string; unit: string; required: boolean; existing: boolean }
 const KINDS: [string, string][] = [['string', 'Text'], ['textarea', 'Long text'], ['number', 'Number'], ['integer', 'Whole number'], ['date', 'Date'], ['boolean', 'Yes or no'], ['enum', 'Choice from a list']];
@@ -48,7 +49,7 @@ function TypeForm({ initial, onClose, onSaved }: { initial?: SampleType; onClose
             <td><select value={r.kind} aria-label="Kind" disabled={r.existing} onChange={(e) => set(i, { kind: e.target.value })}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></td>
             <td>{r.kind === 'enum' ? <input placeholder="human, mouse, rat" aria-label="Choices" value={r.options} onChange={(e) => set(i, { options: e.target.value })} style={{ width: '100%' }} /> : r.kind === 'number' || r.kind === 'integer' ? <input placeholder="unit, e.g. ng/µL" aria-label="Unit" value={r.unit} onChange={(e) => set(i, { unit: e.target.value })} /> : null}</td>
             <td><input type="checkbox" aria-label="Required" checked={r.required} onChange={(e) => set(i, { required: e.target.checked })} /></td>
-            <td><button className="ghost sm" aria-label="Remove field" onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button></td>
+            <td><button className="ghost sm" aria-label="Remove field" onClick={() => setRows(rows.filter((_, j) => j !== i))}><Icon name="close" /></button></td>
           </tr>
         ))}</tbody>
       </table></div>

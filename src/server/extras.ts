@@ -47,7 +47,7 @@ export function placeSamples(ctx: Ctx, ids: number[], locationId: number | null)
     const staying = new Set(all<{ id: number }>(ctx.db, `SELECT id FROM sample WHERE location_id = ? AND position IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`, loc.id, ...ids).map((r) => r.id));
     const moving = ids.filter((id) => !staying.has(id));
     const free = freeSlots(ctx.db, loc.id);
-    if (free.length < moving.length) throw bad(`"${loc.name}" has ${free.length} free slot(s), ${moving.length} needed`);
+    if (free.length < moving.length) throw bad(`"${loc.name}" has ${free.length} free ${free.length === 1 ? 'slot' : 'slots'}, ${moving.length} needed`);
     return moveSamples(ctx, moving.map((id, i) => ({ id, location_id: loc.id, position: free[i] })));
   });
 }

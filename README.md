@@ -171,6 +171,8 @@ npm run build && npm run test:e2e
 
 Layout: `src/server` (data rules, API, assistant, MCP server), `src/shared/viewspec.ts` (the view catalog, shared by server and browser), `web/src` (React app; `web/src/views` is the catalog renderer), `web/mcp-app` (the same renderer packaged as one HTML file for MCP hosts), `evals` and `test`.
 
+The look and the wording follow [docs/brand.md](docs/brand.md): colours, type, the icon set, how freezer boxes, plates and charts are drawn, and the rules a new component or a view built by the assistant has to keep. `web/src/brand` holds the design tokens and icons, and `test/brand.test.ts` checks the rules a machine can check.
+
 Design choices worth knowing: SQLite through Node's built-in `node:sqlite` (no native module to compile); no ORM; sample type fields are a small JSON Schema subset stored per type; the assistant's model layer is two small clients (the Anthropic SDK and a plain OpenAI-compatible one) behind one interface, so a scripted model can stand in for tests.
 
 ## License

@@ -5,6 +5,7 @@ import { api, stream } from '../api';
 import { Modal, Page, Status, attempt, go, href, toastError, useLoad } from '../ui';
 import { SpecEditor } from '../views/SpecEditor';
 import { View } from '../views/View';
+import { Icon } from '../brand/icons';
 
 interface Step { tool: string; summary: string; ok: boolean; sql?: string }
 interface PreviewRow { label: string; change: string; before?: Record<string, unknown>; after: Record<string, unknown> }
@@ -166,7 +167,7 @@ export function AskPage({ conversationId }: { conversationId: number | null }) {
           {(convs.data ?? []).map((c) => (
             <div key={c.id} className="row" style={{ flexWrap: 'nowrap', gap: 0 }}>
               <a className={`grow${c.id === convId ? ' on' : ''}`} href={`#/ask/${c.id}`} title={c.title}>{c.title}</a>
-              <button className="ghost sm" aria-label={`Delete conversation ${c.title}`} onClick={async () => { if (!window.confirm('Delete this conversation? Pinned views and saved changes are kept.')) return; await attempt(() => api.del(`/conversations/${c.id}`)); convs.reload(); if (c.id === convId) go('/ask'); }}>✕</button>
+              <button className="ghost sm" aria-label={`Delete conversation ${c.title}`} onClick={async () => { if (!window.confirm('Delete this conversation? Pinned views and saved changes are kept.')) return; await attempt(() => api.del(`/conversations/${c.id}`)); convs.reload(); if (c.id === convId) go('/ask'); }}><Icon name="close" /></button>
             </div>
           ))}
         </div>
@@ -185,7 +186,7 @@ export function AskPage({ conversationId }: { conversationId: number | null }) {
           {msgs.length === 0 && (
             <div className="card col">
               <div><h2>Ask about your lab in plain words</h2><p className="muted" style={{ margin: 0 }}>The assistant reads your records, never changes them on its own, and answers with a view you can check, sort, export and pin. Every view shows the queries behind it.</p></div>
-              <div className="chips">{SUGGESTIONS.map((s) => <button key={s} className="chip" disabled={!llm.configured || busy} onClick={() => void ask(s)}>{s}</button>)}</div>
+              <div className="chips">{SUGGESTIONS.map((s) => <button key={s} className="chip" disabled={!llm.configured || busy} onClick={() => void ask(s)}>{s}<Icon name="go" /></button>)}</div>
             </div>
           )}
           <div className="msgs">

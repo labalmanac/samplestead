@@ -8,27 +8,33 @@ type VL = Record<string, any>;
 
 const TIME_UNIT: Record<string, string> = { day: 'yearmonthdate', week: 'yearweek', month: 'yearmonth', year: 'year' };
 
+/** Series are told apart by shape as well as colour, so a chart still reads in greyscale print and for colour-blind readers. */
+const SHAPES = ['circle', 'square', 'triangle-up', 'diamond', 'cross', 'triangle-down', 'triangle-right', 'triangle-left'];
+
 export function palette() {
   return {
     series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => cssVar(`--s${i}`)),
     seq: [cssVar('--seq-lo'), cssVar('--seq-hi')],
-    surface: cssVar('--surface'), text: cssVar('--text'), text2: cssVar('--text-2'), grid: cssVar('--grid'), font: cssVar('--font'),
+    surface: cssVar('--surface'), text: cssVar('--text'), text2: cssVar('--text-2'), grid: cssVar('--grid'), axis: cssVar('--border-strong'), font: cssVar('--font'), mono: cssVar('--mono'),
   };
 }
 
+/** The chart theme. Every chart in the app, hand-built or built by the assistant, is drawn with it. See docs/brand.md. */
 function config(p: ReturnType<typeof palette>): VL {
   return {
     background: 'transparent', font: p.font,
     view: { stroke: null },
-    axis: { labelColor: p.text2, titleColor: p.text2, titleFontWeight: 500, titleFontSize: 12, labelFontSize: 11.5, gridColor: p.grid, domainColor: p.grid, tickColor: p.grid, labelLimit: 150, titlePadding: 8 },
+    axis: { labelColor: p.text2, titleColor: p.text2, titleFont: p.font, titleFontWeight: 500, titleFontSize: 12, labelFontSize: 11.5, gridColor: p.grid, domainColor: p.axis, tickColor: p.axis, tickSize: 4, labelLimit: 150, titlePadding: 8 },
+    axisQuantitative: { labelFont: p.mono, labelFontSize: 10.5 },
+    axisTemporal: { labelFont: p.mono, labelFontSize: 10.5 },
     axisX: { grid: false, labelAngle: 0, labelOverlap: 'parity' },
     axisY: { domain: false, ticks: false, labelPadding: 6 },
-    legend: { labelColor: p.text, titleColor: p.text2, titleFontWeight: 500, labelFontSize: 12, symbolSize: 90, orient: 'top', direction: 'horizontal', title: null, labelLimit: 180 },
+    legend: { labelColor: p.text, titleColor: p.text2, titleFontWeight: 500, labelFontSize: 12, symbolSize: 70, symbolStrokeWidth: 1.5, orient: 'top', direction: 'horizontal', title: null, labelLimit: 180 },
     header: { labelColor: p.text, titleColor: p.text2, labelFontWeight: 600 },
-    range: { category: p.series, heatmap: p.seq, ramp: p.seq },
-    bar: { cornerRadiusEnd: 4 },
-    line: { strokeWidth: 2, strokeCap: 'round', strokeJoin: 'round' },
-    point: { size: 70, filled: true, stroke: p.surface, strokeWidth: 1.5, opacity: 1 },
+    range: { category: p.series, heatmap: p.seq, ramp: p.seq, symbol: SHAPES },
+    bar: { cornerRadius: 0 },
+    line: { strokeWidth: 1.75, strokeCap: 'butt', strokeJoin: 'round' },
+    point: { size: 60, filled: true, stroke: p.surface, strokeWidth: 1.25, opacity: 1 },
     boxplot: { size: 22, median: { color: p.surface, strokeWidth: 2 }, ticks: true },
     errorbar: { ticks: { size: 5 }, color: p.text2 },
   };
@@ -76,6 +82,11 @@ export function chartSpec(b: ChartBlock, q: QueryResult): VL {
   } else if (b.color) {
     const kind = b.color.kind ?? 'nominal';
     encoding.color = { field: key(b.color.field), type: kind, title: b.color.label ?? b.color.field, ...(kind === 'quantitative' ? { legend: { orient: 'right', direction: 'vertical' } } : {}) };
+    if (b.mark === 'point' && kind !== 'quantitative') {
+      const inLegend = { expr: "scale('color', datum.value)" };
+      encoding.shape = { field: key(b.color.field), type: 'nominal', title: b.color.label ?? b.color.field, legend: { symbolFillColor: inLegend, symbolStrokeColor: inLegend, symbolOpacity: 1 } };
+      encoding.color.legend = null;
+    }
     if (b.mark === 'bar' && b.stack === false && kind !== 'quantitative') encoding[horizontalBars ? 'yOffset' : 'xOffset'] = { field: key(b.color.field) };
     if (b.mark === 'bar' || b.mark === 'area') (horizontalBars ? x : y).stack = b.stack === false ? null : 'zero';
   } else {
@@ -91,11 +102,11 @@ export function chartSpec(b: ChartBlock, q: QueryResult): VL {
       mark = { type: 'bar', tooltip: true, ...(discrete ? (grouped ? { [horizontalBars ? 'height' : 'width']: { band: 0.8 } } : { size: horizontalBars ? 16 : 24 }) : {}), ...(b.color ? { stroke: p.surface, strokeWidth: 1 } : {}) };
       break;
     }
-    case 'line': mark = { type: 'line', tooltip: true, point: values.length <= 60 ? { size: 60, filled: true, stroke: p.surface, strokeWidth: 1.5 } : false }; break;
-    case 'area': mark = { type: 'area', tooltip: true, opacity: b.color ? 0.75 : 0.15, line: { strokeWidth: 2 } }; break;
+    case 'line': mark = { type: 'line', tooltip: true, point: values.length <= 60 ? { size: 50, filled: true, stroke: p.surface, strokeWidth: 1.25 } : false }; break;
+    case 'area': mark = { type: 'area', tooltip: true, opacity: b.color ? 0.75 : 0.15, line: { strokeWidth: 1.75 } }; break;
     case 'point': mark = { type: 'point', tooltip: true }; break;
     case 'boxplot': mark = { type: 'boxplot', extent: 'min-max' }; break;
-    case 'heatmap': mark = { type: 'rect', tooltip: true, stroke: p.surface, strokeWidth: 2, cornerRadius: 2 }; break;
+    case 'heatmap': mark = { type: 'rect', tooltip: true, stroke: p.surface, strokeWidth: 2 }; break;
   }
 
   let inner: VL = { mark, encoding };
@@ -123,7 +134,11 @@ export function doseResponseSpec(b: DoseBlock, fits: FitResult[]): VL {
   const points = fits.flatMap((f) => f.points.map((pt) => ({ group: f.group || 'all', dose: pt.dose, response: pt.response })).filter((pt) => pt.dose > 0));
   const curve = fits.flatMap((f) => (f.ok && f.curve ? f.curve.map((pt) => ({ group: f.group || 'all', dose: pt.dose, response: pt.response })) : []));
   const mids = fits.filter((f) => f.ok && f.ic50).map((f) => ({ group: f.group || 'all', dose: f.ic50 }));
-  const color = { field: 'group', type: 'nominal', title: null, sort: fits.map((f) => f.group || 'all') };
+  const color: VL = { field: 'group', type: 'nominal', title: null, sort: fits.map((f) => f.group || 'all') };
+  // one legend: it is drawn from the shapes and takes each entry's colour from the colour scale
+  const inLegend = { expr: "scale('color', datum.value)" };
+  const shape = { ...color, legend: { symbolFillColor: inLegend, symbolStrokeColor: inLegend, symbolOpacity: 1 } };
+  color.legend = null;
   const x = { field: 'dose', type: 'quantitative', scale: { type: 'log' }, title: b.dose_label ?? b.dose, axis: { grid: false, format: '~g', tickCount: 6 } };
   const y = { field: 'response', type: 'quantitative', title: b.response_label ?? b.response, scale: { zero: false } };
   const cfg = config(p);
@@ -131,9 +146,9 @@ export function doseResponseSpec(b: DoseBlock, fits: FitResult[]): VL {
   return {
     $schema: 'https://vega.github.io/schema/vega-lite/v5.json', config: cfg, width: 'container', height: 300, autosize: { type: 'fit-x', contains: 'padding' },
     layer: [
-      { data: { values: mids }, mark: { type: 'rule', strokeDash: [3, 3], strokeWidth: 1, opacity: 0.7 }, encoding: { x: { ...x }, color } },
-      { data: { values: curve }, mark: { type: 'line', strokeWidth: 2, interpolate: 'monotone' }, encoding: { x, y, color } },
-      { data: { values: points }, mark: { type: 'point', tooltip: true, size: 55, filled: true, stroke: p.surface, strokeWidth: 1.5 }, encoding: { x, y, color } },
+      { data: { values: mids }, mark: { type: 'rule', strokeDash: [3, 3], strokeWidth: 1, opacity: 0.8 }, encoding: { x: { ...x }, color } },
+      { data: { values: curve }, mark: { type: 'line', strokeWidth: 1.75, interpolate: 'monotone' }, encoding: { x, y, color } },
+      { data: { values: points }, mark: { type: 'point', tooltip: true, size: 64, filled: true, stroke: p.surface, strokeWidth: 1.25 }, encoding: { x, y, color, shape } },
     ],
   };
 }

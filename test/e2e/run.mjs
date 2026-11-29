@@ -79,6 +79,7 @@ await step('ask: dose-response fit and plate map', async () => {
 await step('pin the view to a dashboard', async () => {
   await clickText('.view-head button', 'Pin');
   await waitText('Pin this view to a dashboard');
+  await page.waitForFunction(() => [...document.querySelectorAll('.modal button')].some((b) => b.textContent.trim() === 'Lab overview')); // the list of dashboards loads after the dialog opens
   await clickText('.modal button', 'Lab overview');
   await waitText('Pinned.');
 });
@@ -116,7 +117,7 @@ await step('sample page: lineage, history, aliquot', async () => {
   await clickText('.page-head button', 'Aliquot');
   await page.waitForSelector('.modal');
   await clickText('.modal-foot button', 'Create aliquots');
-  await waitText('4 aliquot(s) created');
+  await waitText('4 aliquots created');
   await clickText('.tabs button', 'History');
   await waitText('Maria Okafor');
   await shot('sample-detail');

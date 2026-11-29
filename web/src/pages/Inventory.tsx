@@ -40,7 +40,7 @@ export function InventoryPage() {
             <thead><tr><th>Code</th><th>Item</th><th>Lot</th><th className="num">In stock</th><th>Expires</th><th>Where</th><th>Flags</th><th /></tr></thead>
             <tbody>{shown.map((r) => (
               <tr key={r.id}>
-                <td><a href={href.sample(r.code)}><b>{r.code}</b></a></td><td>{r.name}<div className="muted small">{[r.fields.supplier, r.fields.catalog_number].filter(Boolean).join(' · ')}</div></td><td>{r.lot ?? ''}</td>
+                <td><a className="code" href={href.sample(r.code)}>{r.code}</a></td><td>{r.name}<div className="muted small">{[r.fields.supplier, r.fields.catalog_number].filter(Boolean).join(' · ')}</div></td><td>{r.lot ?? ''}</td>
                 <td className="num">{r.quantity == null ? '' : `${fmtNumber(r.quantity)} ${r.unit ?? ''}`}{r.low_stock_at != null && <div className="muted small">warn at {fmtNumber(r.low_stock_at)}</div>}</td>
                 <td className="nowrap">{r.expires_on ?? ''}</td><td className="small">{r.location_path.split(' / ').slice(-2).join(' / ')}</td>
                 <td><span className="row">{r.expired && <span className="badge expired">expired</span>}{r.soon && <span className="badge soon">expires soon</span>}{r.low && <span className="badge low">low stock</span>}{onOrder.has(r.id) && <span className="badge pending">{onOrder.get(r.id)}</span>}</span></td>

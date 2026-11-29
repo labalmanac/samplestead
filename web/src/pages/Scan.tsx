@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Loc, Modal, Field, Page, Status, attempt, go, href, toast, toastError, useLoad } from '../ui';
 import { STATUSES } from './Samples';
+import { Icon } from '../brand/icons';
 
 interface Scanned { id: number; code: string; name: string; type: string; status: string; location_path: string; position: string | null }
 const KEY = 'samplestead.scan';
@@ -51,7 +52,7 @@ function Camera({ onCode, onClose }: { onCode: (text: string) => void; onClose: 
   }, []);
   return (
     <div className="card col" style={{ maxWidth: 420 }}>
-      {error ? <div className="notice warning">{error}</div> : <video ref={video} muted playsInline style={{ width: '100%', borderRadius: 6, background: '#000', aspectRatio: '4 / 3' }} />}
+      {error ? <div className="notice warning">{error}</div> : <video ref={video} muted playsInline style={{ width: '100%', borderRadius: 'var(--radius-ctl)', background: 'black', aspectRatio: '4 / 3' }} />}
       <div><button onClick={onClose}>Close the camera</button></div>
     </div>
   );
@@ -109,7 +110,7 @@ export function ScanPage() {
           <>
             <div className="row" style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
               <b>{list.length} sample{list.length === 1 ? '' : 's'}</b><span className="grow" />
-              <button onClick={() => { setTarget(''); setModal('move'); }}>Move to…</button>
+              <button onClick={() => { setTarget(''); setModal('move'); }}>Move to</button>
               <button onClick={() => setModal('status')}>Set status</button>
               <button onClick={() => { setNote(''); setModal('thaw'); }}>Record a thaw</button>
               <button onClick={() => go(`/samples/labels?ids=${ids.join(',')}`)}>Print labels</button>
@@ -118,10 +119,10 @@ export function ScanPage() {
             <div className="table-wrap"><table>
               <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Where</th><th>Status</th><th /></tr></thead>
               <tbody>{list.map((s) => (
-                <tr key={s.id}><td><a href={href.sample(s.code)}><b>{s.code}</b></a></td><td>{s.name}</td><td>{s.type}</td>
+                <tr key={s.id}><td><a className="code" href={href.sample(s.code)}>{s.code}</a></td><td>{s.name}</td><td>{s.type}</td>
                   <td className="small">{s.location_path ? `${s.location_path.split(' / ').slice(-2).join(' / ')}${s.position ? `, ${s.position}` : ''}` : <span className="muted">Not in storage</span>}</td>
                   <td><Status value={s.status} /></td>
-                  <td className="right"><button className="ghost sm" aria-label={`Remove ${s.code}`} onClick={() => setList(list.filter((x) => x.id !== s.id))}>✕</button></td></tr>
+                  <td className="right"><button className="ghost sm" aria-label={`Remove ${s.code}`} onClick={() => setList(list.filter((x) => x.id !== s.id))}><Icon name="close" /></button></td></tr>
               ))}</tbody>
             </table></div>
           </>

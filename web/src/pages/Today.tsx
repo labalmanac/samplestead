@@ -23,22 +23,22 @@ function Block({ title, count, tone, children, more }: { title: string; count: n
   if (!count) return null;
   return (
     <div className="card">
-      <h2 className="row"><span className={`dot ${tone ?? ''}`} />{title}<span className="muted" style={{ fontWeight: 400 }}>{count}</span><span className="grow" />{more}</h2>
+      <h2 className="section-head"><span className={`dot ${tone ?? ''}`} />{title}<span className="count">{count}</span><span className="grow" />{more}</h2>
       <div className="lines">{children}</div>
     </div>
   );
 }
 
 export function TodayPage() {
-  const { me, llm } = useSession();
+  const { llm } = useSession();
   const t = useLoad<TodayData>(() => api.get('/today'), []);
   if (!t.data) return <Loading what={t} />;
   const d = t.data;
   const order = async (it: Item) => { if (await attempt(() => api.post('/orders', { sample_id: it.id }), `${it.name} is on the order list`)) t.reload(); };
   const nothing = !d.expired.length && !d.expiring.length && !d.low_stock.length && !d.my_drafts.length && !d.to_review.length && !d.proposals && !d.open_orders.length;
-  const item = (it: Item, right: ReactNode) => <div key={it.id} className="line"><a href={href.sample(it.code)}><b>{it.code}</b></a><span className="grow">{it.name}</span><span className="muted small nowrap">{right}</span></div>;
+  const item = (it: Item, right: ReactNode) => <div key={it.id} className="line"><a className="code" href={href.sample(it.code)}>{it.code}</a><span className="grow">{it.name}</span><span className="muted small nowrap">{right}</span></div>;
   return (
-    <Page title={`Hello, ${me.display_name.split(' ')[0]}`} sub="What needs attention in the lab today."
+    <Page title="Today" sub={`What needs attention in the lab today. ${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`}
       actions={<><a className="btn" href="#/scan">Scan samples</a><a className="btn" href="#/notebook/new">New entry</a><a className="btn primary" href="#/ask">{llm.configured ? 'Ask a question' : 'Ask'}</a></>}>
       <div className="tiles" style={{ marginBottom: 16 }}>
         <a className="tile" href="#/samples"><div className="label">Samples</div><div className="value">{d.counts.samples}</div></a>
@@ -55,7 +55,7 @@ export function TodayPage() {
           </Block>
           <Block title="Low on stock" count={d.low_stock.length} tone="critical">
             {d.low_stock.map((it) => (
-              <div key={it.id} className="line"><a href={href.sample(it.code)}><b>{it.code}</b></a><span className="grow">{it.name}</span>
+              <div key={it.id} className="line"><a className="code" href={href.sample(it.code)}>{it.code}</a><span className="grow">{it.name}</span>
                 <span className="muted small nowrap">{fmtNumber(it.quantity ?? 0)} {it.unit ?? ''} left</span>
                 {it.order_status ? <span className="badge pending">{it.order_status}</span> : <button className="sm" onClick={() => void order(it)}>Order more</button>}
               </div>
@@ -76,13 +76,13 @@ export function TodayPage() {
         </div>
         <div className="col">
           <div className="card">
-            <h2>Recent activity</h2>
+            <h2 className="section-head">Recent activity</h2>
             {d.recent.length === 0 && <div className="muted">Nothing yet.</div>}
             <div className="lines">
               {d.recent.map((r) => (
                 <div key={r.id} className="line small">
                   <span className="grow"><b>{r.actor_name}</b> {VERB[r.action] ?? r.action} {r.entity_id != null && LINK[r.entity] ? <a href={LINK[r.entity](r.entity_id)}>{NOUN[r.entity] ?? r.entity}</a> : NOUN[r.entity] ?? r.entity}{r.via !== 'user' ? <span className="muted"> via {r.via}</span> : null}</span>
-                  <span className="muted nowrap">{r.at.slice(0, 16).replace('T', ' ')}</span>
+                  <span className="muted nowrap mono">{r.at.slice(5, 16).replace('T', ' ')}</span>
                 </div>
               ))}
             </div>

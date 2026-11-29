@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { Icon } from './brand/icons';
 
 /* ───────── routing (hash based, so the server needs no rewrite rules) ───────── */
 export function useRoute(): { path: string[]; query: URLSearchParams } {
@@ -74,7 +75,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
-        <div className="modal-head"><h2 style={{ margin: 0 }} className="grow">{title}</h2><button className="ghost" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="modal-head"><h2 style={{ margin: 0 }} className="grow">{title}</h2><button className="ghost" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
@@ -162,7 +163,7 @@ export function SampleSearch({ onPick, exclude = [] }: { onPick: (s: { id: numbe
   return (
     <div className="topsearch">
       <input placeholder="Find a sample by code or name" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '100%' }} />
-      {hits.length > 0 && <div className="search-pop" style={{ right: 0 }}>{hits.filter((h) => !exclude.includes(h.id)).map((h) => <a key={h.id} href="#" onClick={(e) => { e.preventDefault(); onPick(h); setQ(''); setHits([]); }}><b>{h.code}</b> {h.name} <span className="muted">{h.type}</span></a>)}</div>}
+      {hits.length > 0 && <div className="search-pop" style={{ right: 0 }}>{hits.filter((h) => !exclude.includes(h.id)).map((h) => <a key={h.id} href="#" onClick={(e) => { e.preventDefault(); onPick(h); setQ(''); setHits([]); }}><span className="code">{h.code}</span> {h.name} <span className="muted">{h.type}</span></a>)}</div>}
     </div>
   );
 }

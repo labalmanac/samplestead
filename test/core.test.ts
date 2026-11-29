@@ -53,7 +53,7 @@ describe('samples and storage', () => {
     expect(tree.root_id).toBe(parentId);
     expect(tree.nodes).toHaveLength(5);
     expect(tree.nodes.find((n) => n.focus)!.code).toBe('CL-0005');
-    expect(() => aliquot(lab.ctx, parentId, { count: 10, location_id: boxId })).toThrow(/free position/);
+    expect(() => aliquot(lab.ctx, parentId, { count: 10, location_id: boxId })).toThrow(/free slot/);
   });
   it('swaps two samples in one move', () => {
     const a = all<{ id: number }>(lab.db, `SELECT id FROM sample WHERE position = 'A2'`)[0].id;

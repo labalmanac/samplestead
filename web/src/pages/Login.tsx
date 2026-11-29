@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { api } from '../api';
+import { Wordmark } from '../brand/icons';
 import { Field } from '../ui';
 
 export function LoginPage({ setup, onDone }: { setup: boolean; onDone: () => void }) {
@@ -11,7 +12,8 @@ export function LoginPage({ setup, onDone }: { setup: boolean; onDone: () => voi
   return (
     <div className="center-page">
       <div className="login col">
-        <div className="row" style={{ justifyContent: 'center', gap: 10 }}><img src="/favicon.svg" width={30} height={30} alt="" /><h1 style={{ fontSize: 24 }}>samplestead</h1></div>
+        <h1 className="brand"><Wordmark /></h1>
+        <p className="tagline">The lab notebook where every sample has a place.</p>
         <form className="card col" onSubmit={submit}>
           <div>
             <h2>{setup ? 'Set up your lab' : 'Sign in'}</h2>
@@ -25,7 +27,7 @@ export function LoginPage({ setup, onDone }: { setup: boolean; onDone: () => voi
         </form>
         {setup && (
           <div className="card col">
-            <div><h2>Just looking?</h2><p className="muted" style={{ margin: 0 }}>Load a demo lab with cell lines, plasmids, reagents, notebook entries and a dose-response plate. You can explore every page with it.</p></div>
+            <div><h2>Try it with a demo lab</h2><p className="muted" style={{ margin: 0 }}>Load a demo lab with cell lines, plasmids, reagents, notebook entries and a dose-response plate. You can explore every page with it.</p></div>
             <button disabled={busy} onClick={() => void run(() => api.post('/setup', { demo: true }))} style={{ justifyContent: 'center' }}>Open the demo lab</button>
           </div>
         )}

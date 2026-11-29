@@ -271,7 +271,7 @@ export function applySampleImport(ctx: Ctx, input: SampleImportInput): { created
     }
     const plan = planSampleImport(ctx.db, { ...input, type_id: typeId, new_type: undefined });
     if (plan.problems.length) throw bad(plan.problems.join('. '));
-    if (plan.invalid) throw bad(`${plan.invalid} row(s) have errors. Fix the file or the mapping first`, { rows: plan.rows.filter((r) => r.errors.length).slice(0, 50) });
+    if (plan.invalid) throw bad(`${plan.invalid} ${plan.invalid === 1 ? 'row has' : 'rows have'} errors. Fix the file or the mapping first`, { rows: plan.rows.filter((r) => r.errors.length).slice(0, 50) });
     const ids: number[] = [];
     const byCode = new Map<string, number>();
     // parents may appear later in the file than their children, so link in a second pass
