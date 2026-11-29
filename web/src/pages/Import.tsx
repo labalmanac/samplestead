@@ -9,7 +9,7 @@ const TARGETS: [string, string][] = [['name', 'Name'], ['code', 'Code (existing 
 function FileDrop({ onFile, label }: { onFile: (f: File) => void; label: string }) {
   const [over, setOver] = useState(false);
   return (
-    <label className="card empty" style={{ display: 'block', borderStyle: 'dashed', cursor: 'pointer', background: over ? 'var(--accent-soft)' : undefined }}
+    <label className="card empty" style={{ display: 'block', borderStyle: 'dashed', cursor: 'pointer', background: over ? 'var(--hl-soft)' : undefined }}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}>
       <input type="file" accept=".csv,.tsv,.txt,.xlsx" style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
       <b>{label}</b><div>Drop a CSV, TSV or Excel file here, or click to choose one.</div>

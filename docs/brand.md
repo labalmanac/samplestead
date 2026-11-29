@@ -4,14 +4,14 @@ This is the house style of samplestead: how it looks, how it sounds, and the rul
 
 ![The identity at a glance](brand/sheet.png)
 
-## The idea: paper, ink and a label
+## The idea: a printed sheet, black ink and a highlighter
 
-A lab already has a visual language. Notebook paper. Ink. The printed label on a tube. A freezer box seen from above. A table in a methods section. samplestead borrows from those and from nothing else.
+A lab already has a visual language. A printed sheet. Black ink. The label on a tube. A freezer box seen from above. A table in a methods section. And the yellow highlighter that gets dragged across the one row that matters. samplestead borrows from those and from nothing else.
 
 Three promises follow from that:
 
 1. **Dense.** A person with gloves on wants the answer on one screen. Rows are tight and nothing is padded for effect.
-2. **Calm.** The page is paper and ink. Colour appears only where it carries meaning: a link, a state, a data series.
+2. **Calm.** The page is black on white. The only colour in the interface is the highlighter, and it marks what you selected or what an answer is about.
 3. **Checkable.** Every number can be traced to a record or a query. The design never decorates a number it cannot explain.
 
 ### What samplestead never looks like
@@ -25,18 +25,18 @@ These are the habits that make software look machine-made. None of them belongs 
 - A greeting ("Hello, Dana", "Welcome back").
 - Emoji or symbol characters used as icons.
 - Icons taken from a general icon library.
-- A blue or purple accent on a grey system font.
+- Any of the colours in the banned list below.
 - Words like "insights", "supercharge", "seamless", "magic", "powered by AI".
 
 ## Name and mark
 
 The name is **samplestead**, always lower case, always one word, set in IBM Plex Mono at weight 600.
 
-The mark is a freezer box seen from above: nine slots, one of them held. It says the one thing the product is for: every sample has a place. The held slot is the top right one and is the only part in petrol.
+The mark is a freezer box seen from above: nine slots, one of them held. It says the one thing the product is for: every sample has a place. The held slot is the top right one and is the only part in highlighter yellow.
 
 - App mark: `Mark` in `web/src/brand/icons.tsx`.
 - Favicon and standalone file: `web/public/favicon.svg`, the same grid on an ink square.
-- Do not round it into an app tile, tilt it, outline it or put it on a colour other than paper or ink.
+- Do not round it into an app tile, tilt it, outline it or put it on a colour other than white or ink.
 
 ## Colour
 
@@ -44,19 +44,46 @@ All colours live in `web/src/brand/tokens.css` and nowhere else. A test fails if
 
 | Role | Token | Light | Dark | Used for |
 |---|---|---|---|---|
-| Paper | `--bg` | `#f4f2ec` | `#111615` | The page |
-| Sheet | `--surface` | `#fdfcf9` | `#171c1b` | Anything that holds records |
-| Well | `--surface-2` | `#ebe8df` | `#212827` | Empty slots, hover, code blocks |
-| Hairline | `--border` | `#d9d5c9` | `#2e3635` | Rules between rows and around sheets |
-| Outline | `--border-strong` | `#b3ae9f` | `#4a5452` | Controls, tree connectors, chart axes |
-| Ink | `--text` | `#17201f` | `#e9ece8` | Text, primary buttons, the selected thing |
-| Second ink | `--text-2` | `#55605d` | `#a1aaa6` | Labels, captions |
-| Third ink | `--text-3` | `#66706d` | `#7f8985` | Hints, empty marks |
-| Petrol | `--accent` | `#0b5a66` | `#6cc3d1` | Links, focus, sample codes, the mark |
+| Bench | `--bg` | `#f3f3f2` | `#0f0f0f` | The page |
+| Sheet | `--surface` | `#ffffff` | `#171717` | Anything that holds records |
+| Well | `--surface-2` | `#e8e8e6` | `#232322` | Empty slots, hover, code blocks |
+| Hairline | `--border` | `#d6d6d3` | `#303030` | Rules between rows and around sheets |
+| Outline | `--border-strong` | `#a5a5a1` | `#4d4d4b` | Controls, tree connectors, chart axes, link underlines |
+| Ink | `--text` | `#0d0d0d` | `#ededeb` | Text, links, sample codes, primary buttons, focus |
+| Second ink | `--text-2` | `#4a4a48` | `#a3a3a0` | Labels, captions |
+| Third ink | `--text-3` | `#696966` | `#82827f` | Hints, empty marks |
+| Highlighter | `--hl` | `#ffe34d` | `#ffe34d` | What is selected, and what an answer is about |
+| Light pass | `--hl-soft` | `#fff3a6` | `#3a3410` | Hover on a link or a target slot |
 
-Ink on paper measures 14.9 to 1. Second ink is 5.8 to 1 and petrol is 7.0 to 1, so both pass for small text.
+Second ink on the bench measures 8.0 to 1 and third ink 5.0 to 1. Ink on the highlighter measures 15.1 to 1.
 
-**Ink does the work that an accent colour does in most apps.** The primary button is ink. The selected row has an ink bar. The slots a view is about are filled with ink. Petrol is kept for things you can follow or focus: links, codes, the focus ring.
+**How the highlighter is used.** It is a fill behind ink, the way it is on paper. It is never a text colour, a border colour, an icon colour or a button colour at rest. Text on it is always `--hl-ink`, in both themes. It marks exactly three things:
+
+1. Where you are: the current page in the navigation, the open conversation, the open storage location.
+2. What an answer is about: the slots a view points at, the sample in question in a family tree.
+3. What you are about to act on: a primary button under the pointer, a target slot under the pointer, selected text.
+
+If more than a few things on a screen are yellow, something is wrong: a highlighter that marks everything marks nothing.
+
+**Links are ink with a rule under them.** Colour is not used to say "you can click this". A sample code is ink in Plex Mono with the same rule.
+
+### Banned colours
+
+The first version of this guide used cream paper with a petrol accent. That turned out to be one of the stock looks of machine-made interfaces, so it was dropped, and the survey behind that decision is recorded here. The interface must not use:
+
+| Banned | Examples | Why |
+|---|---|---|
+| Indigo, violet and purple, flat or as a gradient | `#6366f1`, `#8b5cf6`, `#7c3aed`, `#667eea` to `#764ba2` | The most common default of code-writing models. One analysis found about 95% of generated interface colours in the blue to purple band |
+| Plain blue and teal as the accent | `#2563eb`, `#3b82f6`, `#0d9488`, `#14b8a6` | The usual replacement for purple, now just as common. Also the colour of most lab software |
+| Warm ivory or cream backgrounds with olive, clay, terracotta or petrol accents | | The "calm editorial" default |
+| Blue-tinted grey neutrals | Tailwind slate and zinc | The default neutrals of the common interface kits |
+| Dark mode with glows, neon colours, pastel mint on white | `#00ffff` | Stock dark-mode styling |
+
+Sources for the survey: [the indigo default in Tailwind](https://dev.to/alanwest/why-every-ai-built-website-looks-the-same-blame-tailwinds-indigo-500-3h2p), [hue data on generated interfaces](https://dev.to/kenimo49/why-ai-generated-uis-are-all-the-same-color-and-the-data-to-prove-it-12oe), [a designer's list of tells](https://raw.githubusercontent.com/referodesign/refero_skill/f78b4eccf112d7a179b92afeafdd7e8684560ac2/references/anti-ai-slop.md), [seven signs of a generated interface](https://www.thefountaininstitute.com/blog/signs-vibe-coded-ui). The blue-grey neutrals row is our own observation of the common kits.
+
+`test/brand.test.ts` enforces the checkable part: the page, sheet, rule and ink tokens must be neutral (no channel more than 6 apart, so no cream and no blue-grey), no interface token may have a hue between 150° and 300° (teal through violet), and the stock hex values and Tailwind colour names above may not appear anywhere in `web/`.
+
+Data series are the one exemption. A chart needs hues from the whole colour circle to keep series apart, so blue and violet appear there and only there.
 
 ### State
 
@@ -68,13 +95,15 @@ Ink on paper measures 14.9 to 1. Second ink is 5.8 to 1 and petrol is 7.0 to 1, 
 | Closed | `--text` | ink square | locked |
 | None | `--text-3` | empty square | depleted, rejected, anything else |
 
-State is never colour alone. It is always a mark shape plus a word, so it survives a greyscale printout and colour-blind eyes. Use `<Status value="…">` or the `badge` class. Do not build a pill.
+State is never colour alone. It is always a mark shape plus a word, so it survives a greyscale printout and colour-blind eyes. Use `<Status value="…">` or the `badge` class. Do not build a pill. Attention is orange, not amber, so it cannot be mistaken for the highlighter.
 
 ### Data
 
-Charts take their colours from eight series tokens, `--s1` to `--s8`, **in that order and never recycled**: petrol, vermilion, violet, moss, blue, magenta, ochre, green. The order was chosen by a checker so that neighbours stay apart for colour-blind readers in both themes (worst neighbouring pair: ΔE 9.8 under simulated colour blindness in light, 10.0 in dark). The first three stay apart in any pairing, which covers most lab charts. A ninth series does not get a new colour: group the tail as "Other" or split the chart into panels.
+A chart with **one series is drawn in ink**. There is nothing to tell apart, so no colour is spent.
 
-Magnitude uses one ramp, pale petrol to deep petrol (`--seq-lo` to `--seq-hi`). No rainbow scales. State colours are never used as series colours.
+A chart with two or more series takes its colours from eight tokens, `--s1` to `--s8`, **in that order and never recycled**: vermilion, violet, petrol, moss, blue, magenta, ochre, green. The order was chosen by a checker so that neighbours stay apart for colour-blind readers in both themes, and the first three stay apart in any pairing, which covers most lab charts. A ninth series does not get a new colour: group the tail as "Other" or split the chart into panels.
+
+Magnitude uses one ramp of ink, pale grey to black (`--seq-lo` to `--seq-hi`), as a plate would look in a printed figure. No rainbow scales. State colours and the highlighter are never used as series colours.
 
 ## Type
 
@@ -104,7 +133,7 @@ Views embedded in another program through MCP do not carry the fonts and fall ba
 - Corners are almost square: 2 px on controls and slots, 3 px on sheets and dialogs. Wells in a plate are round because wells are round. Nothing else is.
 - Lines do the layout. A hairline separates rows. **An ink rule sits under a table head and on top of a view or a readout strip**, as in a printed table.
 - A sheet is flat. Shadow is allowed only on things that float above the page: menus, tooltips, dialogs.
-- The only gradient in the app is the legend of a colour scale, because there it is the data. (State marks use a hard-edged split, not a blend.)
+- The only gradient in the app is the legend of a value scale, because there it is the data. (State marks use a hard-edged split, not a blend.)
 - Motion is limited to the waiting mark: three slots that fill in turn. Nothing slides, bounces or fades in.
 
 ## Icons
@@ -129,17 +158,17 @@ Use what exists before making something new. All of these are plain CSS classes 
 | A group of records | `card` with a `section-head` (ink rule, title, count) | A card with a shadow or a coloured header |
 | A few headline figures | `tiles` (a ruled readout strip) | Separate boxes per number |
 | A state | `<Status>` | A pill, a coloured word |
-| A sample code | `<a className="code">` | Bold sans text |
+| A sample code | `<a className="code">` | Bold sans text, coloured text |
 | A list of short rows | `lines` and `line` | A table with one column |
 | A message about the page | `notice` (bar on the left edge) | A banner with an icon and a title |
-| A primary action | one `button.primary` per page, in ink | Two primary buttons, a coloured button |
-| Which item is selected | ink bar on the left edge, weight 600 | A tinted pill |
+| A primary action | one `button.primary` per page, in ink | Two primary buttons, a button that is coloured at rest |
+| Which item is selected | highlighter fill, ink bar on the left edge, weight 600 | A tinted pill, coloured text |
 
 ### Rules for a new component
 
 1. Build it from tokens. No colour, font name, shadow or gradient of its own. `npm test` runs `test/brand.test.ts`, which checks this.
 2. Give it both themes by using tokens that have both. Do not write a dark-mode override.
-3. State needs a mark and a word. Selection needs ink. Focus needs the petrol ring.
+3. State needs a mark and a word. Selection needs the highlighter with ink on it. Focus needs the ink ring.
 4. Check it at 420 px wide and in print if it shows records.
 5. If it shows data, add a way to read the exact values: a table, a hover line, a CSV.
 6. Put it in the table above when it is a new kind of thing.
@@ -152,21 +181,21 @@ A view is the framed answer the assistant builds, a pinned dashboard item or a r
 
 - Drawn as the box looks from above: rows are letters, columns are numbers, both in micro mono.
 - A slot is a square-cornered cell. Empty is the well colour. Held is a sheet with an outline and the short code in mono. Depleted or discarded is dashed with third ink.
-- The slots a view is about are filled with ink. Do not use a colour for this: ink reads at arm's length and in print.
-- A slot you can move into has a dashed petrol outline and fills on hover. Selection is the petrol ring.
+- The slots a view is about are highlighted, with an ink outline so they still stand out in a greyscale print.
+- A slot you can move into has a dashed outline and takes a light pass of highlighter on hover. The picked slot has an ink ring.
 - The line under the grid reads out the slot under the pointer. Keep it: it is how a person checks a position without clicking.
 
 ### Plate map
 
 - Wells are circles on the real plate layout (6 to 384).
-- Value is the petrol ramp, light for low and dark for high. A log scale is said in the legend.
+- Value is the ink ramp, pale for low and black for high. A log scale is said in the legend.
 - A well with no value is a dashed empty circle, never the lightest colour.
 - The legend shows the lowest and highest value in mono and the name of the measure.
 
 ### Lineage
 
 - A tree with right-angled connectors in the outline colour. No boxes around ordinary nodes.
-- Each node is code, name, state. The sample in question has an ink outline.
+- Each node is code, name, state. The sample in question is highlighted.
 - Parent on top, children indented. Do not draw it as a free-form graph with curved edges.
 
 ### Charts
@@ -177,7 +206,7 @@ The theme is in `web/src/views/chart.ts`. Every chart is drawn through it.
 - Horizontal gridlines only, in the faintest rule. The x axis has a baseline and ticks.
 - Bars are thin with square ends. Lines are 1.75 px. Points have a 1.25 px sheet-coloured ring so overlaps stay readable.
 - Series differ by **shape as well as colour** on point charts (circle, square, triangle, diamond), so replicates stay readable in greyscale.
-- One series has no legend. Two or more have one legend at the top.
+- One series is ink and has no legend. Two or more have one legend at the top.
 - A fitted curve is a solid line, the measured points sit on top, a derived value such as an IC50 is a dashed rule. The fit table sits directly under the plot and says how the fit was made.
 - Every chart can be shown as its table.
 
@@ -228,6 +257,6 @@ samplestead talks like a careful colleague at the next bench: plain, specific an
 
 Before a change to the interface goes in:
 
-1. `npm test` passes, including `test/brand.test.ts` (tokens only, no stray icons or symbols, shadows and gradients only where allowed, dark theme complete).
+1. `npm test` passes, including `test/brand.test.ts` (tokens only, neutral neutrals, no banned colours, no stray icons or symbols, shadows and gradients only where allowed, dark theme complete).
 2. `npm run build && npm run test:e2e` passes. It also writes screenshots of every page.
-3. Look at the screenshots in light and dark. If a screen could be mistaken for any other web app, it is not done.
+3. Look at the screenshots in light and dark. If a screen could be mistaken for any other web app, or if more than a few things on it are yellow, it is not done.

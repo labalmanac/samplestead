@@ -1,43 +1,50 @@
 /*
  * samplestead design tokens. This file is the only place a colour, a font, a radius or a size is defined.
  * Everything else refers to these names. The reasoning behind each value is in docs/brand.md.
+ * Two rules are checked by test/brand.test.ts: the neutrals carry no tint, and no token sits in the
+ * teal-to-violet band that machine-made interfaces fall into.
  */
 :root {
   color-scheme: light;
 
-  /* paper and ink */
-  --bg: #f4f2ec;            /* paper: the page */
-  --surface: #fdfcf9;       /* sheet: anything that holds records */
-  --surface-2: #ebe8df;     /* well: empty slots, hover, code blocks */
-  --border: #d9d5c9;        /* hairline rule */
-  --border-strong: #b3ae9f; /* control outline, connectors */
-  --text: #17201f;          /* ink */
-  --text-2: #55605d;        /* second ink: labels, captions */
-  --text-3: #66706d;        /* third ink: hints, empty marks */
-  --rule-ink: #17201f;      /* the heavy rule over a table or a readout */
+  /* bench, sheet and ink: plain white and black, no cream and no blue tint */
+  --bg: #f3f3f2;            /* bench: the page */
+  --surface: #ffffff;       /* sheet: anything that holds records */
+  --surface-2: #e8e8e6;     /* well: empty slots, hover, code blocks */
+  --border: #d6d6d3;        /* hairline rule */
+  --border-strong: #a5a5a1; /* control outline, connectors */
+  --text: #0d0d0d;          /* ink */
+  --text-2: #4a4a48;        /* second ink: labels, captions */
+  --text-3: #696966;        /* third ink: hints, empty marks */
+  --rule-ink: #0d0d0d;      /* the heavy rule over a table or a readout */
 
-  /* petrol: the one brand colour. Links, focus, the thing you selected */
-  --accent: #0b5a66;
-  --accent-ink: #fdfcf9;
-  --accent-soft: #dcebec;
+  /* links, focus and codes are ink. The names are kept so components do not care */
+  --accent: #0d0d0d;
+  --accent-ink: #ffffff;
+  --accent-soft: #e8e8e6;
+
+  /* highlighter: the one brand colour. It is a fill behind ink, never a text colour */
+  --hl: #ffe34d;            /* what is selected, and what an answer is about */
+  --hl-ink: #0d0d0d;        /* text on the highlighter, in both themes */
+  --hl-soft: #fff3a6;       /* a lighter pass: hover on a target, a picked row */
+  --hl-mark: #e0b400;       /* the held slot of the mark on a light page */
 
   /* state. Always paired with a mark shape and a word, never colour alone */
-  --good: #2f7d3b; --good-text: #23622d; --good-soft: #e3efe2;
-  --warning: #c98a12; --warning-text: #7a5200; --warning-soft: #f7ecd2;
-  --serious: #d9562b;
-  --critical: #c8372d; --critical-text: #a32820; --critical-soft: #f8e4e0;
+  --good: #1f7a33; --good-text: #17602a; --good-soft: #e2f1e4;
+  --warning: #d9620f; --warning-text: #8a3c00; --warning-soft: #fdebd9;
+  --critical: #c8201f; --critical-text: #a11616; --critical-soft: #fbe3e1;
 
-  /* data: eight series in a fixed order, one sequential ramp */
-  --grid: #e6e2d8;
-  --s1: #0082a0; --s2: #d9562b; --s3: #7a5bc4; --s4: #6b8f1f; --s5: #2f6fd0; --s6: #c2478f; --s7: #c9930a; --s8: #1f9d78;
-  --seq-lo: #d5e8ea; --seq-hi: #063f49;
-  --data-ink-dark: #17201f; --data-ink-light: #fdfcf9; /* text set on a filled well or cell, same in both themes */
-  --scrim: rgba(23, 32, 31, .45);
+  /* data: one series is drawn in ink. Two or more take these eight in fixed order. Magnitude is an ink ramp */
+  --grid: #e6e6e3;
+  --s1: #d9562b; --s2: #7a5bc4; --s3: #0082a0; --s4: #6b8f1f; --s5: #2f6fd0; --s6: #c2478f; --s7: #c9930a; --s8: #1f9d78;
+  --seq-lo: #e4e4e2; --seq-hi: #111111;
+  --data-ink-dark: #0d0d0d; --data-ink-light: #ffffff; /* text set on a filled well or cell, same in both themes */
+  --scrim: rgba(13, 13, 13, .45);
 
   /* shape */
   --radius: 3px;            /* sheets, views, dialogs */
   --radius-ctl: 2px;        /* buttons, inputs, slots */
-  --shadow: 0 6px 20px rgba(23, 32, 31, .14); /* only for things that float: menus, dialogs */
+  --shadow: 0 6px 20px rgba(13, 13, 13, .14); /* only for things that float: menus, dialogs */
 
   /* type */
   --font: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -51,30 +58,30 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #111615; --surface: #171c1b; --surface-2: #212827; --border: #2e3635; --border-strong: #4a5452;
-    --text: #e9ece8; --text-2: #a1aaa6; --text-3: #7f8985; --rule-ink: #a1aaa6;
-    --accent: #6cc3d1; --accent-ink: #0c1f22; --accent-soft: #16343a;
+    --bg: #0f0f0f; --surface: #171717; --surface-2: #232322; --border: #303030; --border-strong: #4d4d4b;
+    --text: #ededeb; --text-2: #a3a3a0; --text-3: #82827f; --rule-ink: #a3a3a0;
+    --accent: #ededeb; --accent-ink: #0d0d0d; --accent-soft: #232322;
+    --hl: #ffe34d; --hl-ink: #0d0d0d; --hl-soft: #3a3410; --hl-mark: #ffe34d;
     --good: #4fa85c; --good-text: #6cc57a; --good-soft: #17301c;
-    --warning: #d9a52a; --warning-text: #e3b54a; --warning-soft: #362b0e;
-    --serious: #e8693f;
-    --critical: #e0564b; --critical-text: #f08f86; --critical-soft: #3a1a17;
-    --grid: #262d2c;
-    --s1: #1f9db5; --s2: #e8693f; --s3: #9c84e6; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
-    --seq-lo: #15343a; --seq-hi: #9bd8e2;
+    --warning: #ea7a2a; --warning-text: #f29a5a; --warning-soft: #3a2010;
+    --critical: #e0504a; --critical-text: #f08f86; --critical-soft: #3a1716;
+    --grid: #272727;
+    --s1: #e8693f; --s2: #9c84e6; --s3: #1f9db5; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
+    --seq-lo: #2b2b2a; --seq-hi: #f2f2f0;
     --shadow: 0 6px 20px rgba(0, 0, 0, .5);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111615; --surface: #171c1b; --surface-2: #212827; --border: #2e3635; --border-strong: #4a5452;
-  --text: #e9ece8; --text-2: #a1aaa6; --text-3: #7f8985; --rule-ink: #a1aaa6;
-  --accent: #6cc3d1; --accent-ink: #0c1f22; --accent-soft: #16343a;
+  --bg: #0f0f0f; --surface: #171717; --surface-2: #232322; --border: #303030; --border-strong: #4d4d4b;
+  --text: #ededeb; --text-2: #a3a3a0; --text-3: #82827f; --rule-ink: #a3a3a0;
+  --accent: #ededeb; --accent-ink: #0d0d0d; --accent-soft: #232322;
+  --hl: #ffe34d; --hl-ink: #0d0d0d; --hl-soft: #3a3410; --hl-mark: #ffe34d;
   --good: #4fa85c; --good-text: #6cc57a; --good-soft: #17301c;
-  --warning: #d9a52a; --warning-text: #e3b54a; --warning-soft: #362b0e;
-  --serious: #e8693f;
-  --critical: #e0564b; --critical-text: #f08f86; --critical-soft: #3a1a17;
-  --grid: #262d2c;
-  --s1: #1f9db5; --s2: #e8693f; --s3: #9c84e6; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
-  --seq-lo: #15343a; --seq-hi: #9bd8e2;
+  --warning: #ea7a2a; --warning-text: #f29a5a; --warning-soft: #3a2010;
+  --critical: #e0504a; --critical-text: #f08f86; --critical-soft: #3a1716;
+  --grid: #272727;
+  --s1: #e8693f; --s2: #9c84e6; --s3: #1f9db5; --s4: #7fa32e; --s5: #5b93ea; --s6: #dd68ab; --s7: #c08c18; --s8: #35b58e;
+  --seq-lo: #2b2b2a; --seq-hi: #f2f2f0;
   --shadow: 0 6px 20px rgba(0, 0, 0, .5);
 }

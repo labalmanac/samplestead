@@ -90,7 +90,7 @@ export function chartSpec(b: ChartBlock, q: QueryResult): VL {
     if (b.mark === 'bar' && b.stack === false && kind !== 'quantitative') encoding[horizontalBars ? 'yOffset' : 'xOffset'] = { field: key(b.color.field) };
     if (b.mark === 'bar' || b.mark === 'area') (horizontalBars ? x : y).stack = b.stack === false ? null : 'zero';
   } else {
-    encoding.color = { value: p.series[0] };
+    encoding.color = { value: p.text }; // one series is drawn in ink: there is nothing to tell apart, so no colour is spent
   }
 
   let mark: VL;

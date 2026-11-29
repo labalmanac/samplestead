@@ -28,6 +28,33 @@ describe('brand rules', () => {
     const gradients = offenders(/gradient\(/).filter((l) => !/\.badge|\.ramp i/.test(l));
     expect(gradients).toEqual([]);
   });
+  // The colours machine-made interfaces fall into, from the survey recorded in docs/brand.md.
+  const tokens = fs.readFileSync(path.join(root, 'src/brand/tokens.css'), 'utf8');
+  const decls = [...tokens.matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)].map((m) => ({ name: m[1], hex: m[2].toLowerCase() }));
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const hue = (hex: string) => {
+    const [r, g, b] = rgb(hex).map((v) => v / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    if (d === 0) return null;
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const spread = (hex: string) => Math.max(...rgb(hex)) - Math.min(...rgb(hex));
+  it('keeps the page, sheet, rules and ink neutral: no cream and no blue-grey', () => {
+    const neutral = decls.filter((d) => /^--(bg|surface|surface-2|border|border-strong|text|text-2|text-3|rule-ink|accent|accent-ink|accent-soft|grid)$/.test(d.name));
+    expect(neutral.length).toBeGreaterThan(20);
+    expect(neutral.filter((d) => spread(d.hex) > 6).map((d) => `${d.name}: ${d.hex}`)).toEqual([]);
+  });
+  it('keeps every interface colour out of the teal-to-violet band', () => {
+    // data series are exempt: a chart needs hues from the whole circle to keep series apart
+    const chrome = decls.filter((d) => !/^--s\d$/.test(d.name) && spread(d.hex) > 24);
+    const banned = chrome.filter((d) => { const h = hue(d.hex); return h != null && h >= 150 && h <= 300; });
+    expect(banned.map((d) => `${d.name}: ${d.hex}`)).toEqual([]);
+  });
+  it('never uses the stock colours of machine-made interfaces', () => {
+    const stock = ['#6366f1', '#4f46e5', '#8b5cf6', '#7c3aed', '#a855f7', '#667eea', '#764ba2', '#3b82f6', '#2563eb', '#0ea5e9', '#14b8a6', '#0d9488', '#10b981', '#00ffff'];
+    expect(offenders(new RegExp(stock.join('|'), 'i'))).toEqual([]);
+    expect(offenders(/\b(indigo|violet|purple|slate|zinc|teal|emerald)-\d{2,3}\b/)).toEqual([]);
+  });
   it('gives the dark theme every colour the light theme has', () => {
     const css = fs.readFileSync(path.join(root, 'src/brand/tokens.css'), 'utf8');
     const [light, ...dark] = css.split(/\n\s*(?=color-scheme: dark)/);
