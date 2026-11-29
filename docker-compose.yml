@@ -1,0 +1,16 @@
+services:
+  samplestead:
+    build: .
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - ./samplestead-data:/data
+    # Uncomment one block to give the assistant a model.
+    # environment:
+    #   SAMPLESTEAD_LLM_PROVIDER: anthropic
+    #   SAMPLESTEAD_LLM_API_KEY: ${ANTHROPIC_API_KEY}
+    # environment:
+    #   SAMPLESTEAD_LLM_PROVIDER: ollama
+    #   SAMPLESTEAD_LLM_BASE_URL: http://host.docker.internal:11434/v1
+    #   SAMPLESTEAD_LLM_MODEL: qwen3:14b
+    restart: unless-stopped

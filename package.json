@@ -1,0 +1,69 @@
+{
+  "name": "samplestead",
+  "version": "0.2.0",
+  "description": "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "samplestead": "dist/server/cli.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server/cli.ts serve --data ./data",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build": "tsc -p tsconfig.server.json && vite build --config web/vite.config.ts && vite build --config web/vite.mcp.config.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/server/cli.js serve",
+    "eval": "tsx evals/run.ts",
+    "test:e2e": "node test/e2e/run.mjs && node test/e2e/mcp-smoke.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@hono/node-server": "^1.13.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "fflate": "^0.8.2",
+    "hono": "^4.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "dompurify": "^3.2.0",
+    "marked": "^15.0.0",
+    "puppeteer-core": "^23.0.0",
+    "qrcode-generator": "^1.4.4",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vega": "^5.30.0",
+    "vega-embed": "^6.26.0",
+    "vega-interpreter": "^2.3.2",
+    "vega-lite": "^5.21.0",
+    "vite": "^5.4.0",
+    "vite-plugin-singlefile": "^2.0.3",
+    "vitest": "^2.1.0"
+  },
+  "keywords": [
+    "eln",
+    "lims",
+    "laboratory",
+    "samples",
+    "inventory",
+    "mcp",
+    "sqlite"
+  ]
+}

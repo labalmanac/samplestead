@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+*.log
+.DS_Store
+samplestead-data
+samplestead-demo-data
+e2e-shots
+evals/results
+*.tgz
+docs-shots

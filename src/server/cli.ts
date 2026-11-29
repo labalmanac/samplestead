@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '@hono/node-server';
+import { createApp } from './api.js';
+import { verifyAudit } from './audit.js';
+import { listUsers, updateUser, userCount } from './auth.js';
+import { DB, openDb } from './db.js';
+import { exportEln, exportJson } from './exporters.js';
+import { backupIfDue, makeBackup } from './extras.js';
+import { QueryRunner } from './queryrunner.js';
+import { DEMO_PASSWORD, DEMO_USER, seedDemo } from './seed.js';
+import { VERSION } from './version.js';
+
+const HELP = `samplestead ${VERSION}: a small lab notebook and sample tracker with a data assistant
+
+Usage: samplestead <command> [options]
+
+Commands
+  serve            Start the web app (the default command)
+  demo             Start the web app on a throwaway demo lab with example data
+  mcp              Start the MCP server on stdio, for desktop assistants, coding agents and other MCP clients
+  export           Write a full export next to the data (--format json | eln)
+  backup           Write a copy of the database into <data>/backups now (the server also does this once a day)
+  verify           Check the audit log has not been altered
+  reset-password   Set a new password for a user (--user NAME --password NEW)
+
+Options
+  --data DIR       Where the lab's data lives (default ./samplestead-data, or SAMPLESTEAD_DATA)
+  --port N         Port for the web app (default 4173, or PORT)
+  --host HOST      Address to listen on (default 127.0.0.1; use 0.0.0.0 to share on your network)
+  --https-only     Mark the session cookie Secure (use behind an HTTPS proxy)
+  --user NAME      For mcp: the lab member the MCP client acts for (default: the first admin)
+  --out FILE       For export: where to write the file
+  --no-backup      For serve: do not take the automatic daily backup
+
+The assistant needs a language model. Set one in Settings, or with environment variables:
+  SAMPLESTEAD_LLM_PROVIDER=anthropic   SAMPLESTEAD_LLM_API_KEY=...   (or ANTHROPIC_API_KEY)
+  SAMPLESTEAD_LLM_PROVIDER=ollama      SAMPLESTEAD_LLM_MODEL=qwen3   (runs fully on your machine)
+`;
+
+function parseArgs(argv: string[]): { cmd: string; opts: Record<string, string | true> } {
+  const opts: Record<string, string | true> = {};
+  let cmd = '';
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith('--')) {
+      const [k, inline] = a.slice(2).split('=', 2) as [string, string | undefined];
+      if (inline !== undefined) opts[k] = inline;
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--')) opts[k] = argv[++i]!;
+      else opts[k] = true;
+    } else if (a === '-h') opts.help = true;
+    else if (a === '-v') opts.version = true;
+    else if (!cmd) cmd = a;
+  }
+  return { cmd: cmd || 'serve', opts };
+}
+
+const str = (v: string | true | undefined): string | undefined => (typeof v === 'string' ? v : undefined);
+
+function openLab(dataDir: string): { db: DB; file: string } {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, 'lab.db');
+  return { db: openDb(file), file };
+}
+
+async function main(): Promise<void> {
+  const { cmd, opts } = parseArgs(process.argv.slice(2));
+  if (opts.help || cmd === 'help') { process.stdout.write(HELP); return; }
+  if (opts.version || cmd === 'version') { process.stdout.write(`${VERSION}\n`); return; }
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  let dataDir = path.resolve(str(opts.data) ?? process.env.SAMPLESTEAD_DATA ?? './samplestead-data');
+
+  switch (cmd) {
+    case 'serve':
+    case 'demo': {
+      if (cmd === 'demo') {
+        dataDir = path.resolve(str(opts.data) ?? './samplestead-demo-data');
+        const { db } = openLab(dataDir);
+        if (userCount(db) === 0) seedDemo(db, dataDir);
+        db.close();
+      }
+      const { db, file } = openLab(dataDir);
+      const runner = new QueryRunner(file);
+      const webDir = [path.resolve(here, '../web'), path.resolve(here, '../../dist/web')].find((d) => fs.existsSync(path.join(d, 'index.html')));
+      const app = createApp({ db, dataDir, runner, webDir, secureCookies: !!opts['https-only'] });
+      const port = Number(str(opts.port) ?? process.env.PORT ?? 4173);
+      const hostname = str(opts.host) ?? process.env.HOST ?? '127.0.0.1';
+      const server = serve({ fetch: app.fetch, port, hostname }, () => {
+        const shown = hostname === '0.0.0.0' || hostname === '::' ? 'localhost' : hostname;
+        console.log(`samplestead ${VERSION} is running at http://${shown}:${port}`);
+        console.log(`Lab data: ${dataDir}`);
+        if (!webDir) console.log('The web app has not been built yet. Run "npm run build", or "npm run dev:web" while developing.');
+        if (cmd === 'demo') console.log(`Demo lab. Sign in as "${DEMO_USER}" with password "${DEMO_PASSWORD}".`);
+        else if (userCount(db) === 0) console.log('Open the address above to create the first account.');
+        if (hostname !== '127.0.0.1' && hostname !== 'localhost') console.log('Listening beyond this computer. Put it behind HTTPS before using it across a network you do not control.');
+      });
+      // one backup a day into <data>/backups, the newest 14 are kept
+      if (cmd === 'serve' && !opts['no-backup'] && process.env.SAMPLESTEAD_BACKUP !== 'off') {
+        const tick = () => { try { const b = backupIfDue(db, dataDir); if (b) console.log(`Daily backup written: backups/${b.file}`); } catch (e) { console.error('The daily backup failed:', e instanceof Error ? e.message : e); } };
+        setTimeout(tick, 5000).unref();
+        setInterval(tick, 3600_000).unref();
+      }
+      const stop = () => { server.close(); void runner.close().then(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 1500).unref(); };
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      return;
+    }
+    case 'mcp': {
+      const { db, file } = openLab(dataDir);
+      const { startMcp } = await import('./mcp/server.js');
+      await startMcp({ db, dataDir, runner: new QueryRunner(file), username: str(opts.user), uiFile: [path.resolve(here, '../mcp-app/index.html'), path.resolve(here, '../../dist/mcp-app/index.html')].find((f) => fs.existsSync(f)) });
+      return;
+    }
+    case 'export': {
+      const { db } = openLab(dataDir);
+      const format = str(opts.format) ?? 'json';
+      if (format !== 'json' && format !== 'eln') throw new Error('--format must be json or eln');
+      const out = path.resolve(str(opts.out) ?? path.join(dataDir, `samplestead-export-${new Date().toISOString().slice(0, 10)}.${format}`));
+      fs.writeFileSync(out, format === 'json' ? JSON.stringify(exportJson(db), null, 2) : exportEln(db, dataDir));
+      console.log(`Wrote ${out}`);
+      db.close();
+      return;
+    }
+    case 'backup': {
+      const { db } = openLab(dataDir);
+      const b = makeBackup(db, dataDir, { stamp: true });
+      console.log(`Wrote ${path.join(dataDir, 'backups', b.file)} (${Math.round(b.size / 1024)} KB)`);
+      db.close();
+      return;
+    }
+    case 'verify': {
+      const { db } = openLab(dataDir);
+      const r = verifyAudit(db);
+      console.log(r.ok ? `The audit log is intact (${r.count} entries).` : `The audit log has been altered at entry ${r.brokenAt}.`);
+      db.close();
+      process.exitCode = r.ok ? 0 : 1;
+      return;
+    }
+    case 'reset-password': {
+      const { db } = openLab(dataDir);
+      const name = str(opts.user), password = str(opts.password);
+      if (!name || !password) throw new Error('Give --user NAME and --password NEW');
+      const u = listUsers(db).find((x) => x.username === name.toLowerCase());
+      if (!u) throw new Error(`No user called "${name}"`);
+      updateUser({ db, actor: { id: null, name: 'command line' }, via: 'system', dataDir }, u.id, { password });
+      console.log(`Password changed for ${u.username}. Existing sessions were signed out.`);
+      db.close();
+      return;
+    }
+    default:
+      process.stderr.write(`Unknown command "${cmd}".\n\n${HELP}`);
+      process.exitCode = 2;
+  }
+}
+
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
