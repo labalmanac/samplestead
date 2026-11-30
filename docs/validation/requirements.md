@@ -25,6 +25,10 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-ES-04 | Only a signed-in person can sign, with their own password. The assistant, MCP clients, imports and system jobs cannot sign. |
 | URS-ES-05 | A review is taken only from a person other than the author, once per person, and only on a locked entry. |
 | URS-ES-06 | The signatures of an entry are shown with the entry, and the web API takes no signature without the signer's own password. |
+| URS-ES-07 | A protocol version is approved by a signature that only an admin can give. An approval covers one version: a new version starts without one. |
+| URS-ES-08 | An attached file can be signed by its author, a reviewer or an approver. The signature is bound to that file's content and name, and is given once per person and meaning. |
+| URS-ES-09 | An admin can require that an entry follows only an approved protocol version. With the rule on, an unapproved version cannot be chosen, and an entry that follows one cannot be locked. |
+| URS-ES-10 | The web API takes an approval only from an admin and a file signature only with the signer's own password, and shows both with the protocol and the file. |
 
 ## Record integrity
 
@@ -38,6 +42,7 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-RI-06 | Every record, with the audit trail and the signatures, can be exported in open formats, and the full export contains no password hash. |
 | URS-RI-07 | A lab created by the previous release upgrades with its audit trail intact, and its locked entries are protected after the upgrade. |
 | URS-RI-08 | An attached file that was changed or removed on disk is detected. |
+| URS-RI-09 | An upgrade that rebuilds the signature table keeps every signature unchanged and still write-protected. |
 
 ## Access control
 

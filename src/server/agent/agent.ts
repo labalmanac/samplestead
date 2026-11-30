@@ -56,7 +56,7 @@ order_item(id, name, sample_id, supplier, catalog_number, quantity, unit, note, 
 entry_review(id, entry_id, reviewer_id, reviewer_name, comment, created_at)
   - a second person's sign-off on a locked entry.
 signature(id, entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at)
-  - electronic signatures on locked entries. entity is entry. meaning is authorship, responsibility, review or approval.
+  - electronic signatures. entity is entry (entity_id = entry.id), protocol_version (an approval, entity_id = protocol_version.id) or attachment (entity_id = attachment.id). meaning is authorship, responsibility, review or approval.
 attachment(id, filename, mime, size, sha256, owner_kind, owner_id, created_by, created_at)
 audit(id, at, actor_id, actor_name, via, action, entity, entity_id, before JSON, after JSON, reason)
   - the change history of every record. entity is sample, entry, protocol, location, sample_type, result_set and so on.

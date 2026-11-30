@@ -322,6 +322,27 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER entry_review_no_delete BEFORE DELETE ON entry_review BEGIN SELECT RAISE(ABORT, 'a review cannot be removed'); END;
   CREATE TRIGGER result_no_update BEFORE UPDATE ON result BEGIN SELECT RAISE(ABORT, 'a result value cannot be changed'); END;
   `,
+  /* 4: signatures on protocol versions and on attached files */
+  `
+  CREATE TABLE signature_next (
+    id INTEGER PRIMARY KEY,
+    entity TEXT NOT NULL CHECK (entity IN ('entry','protocol_version','attachment')),
+    entity_id INTEGER NOT NULL,
+    signer_id INTEGER NOT NULL REFERENCES auth_user(id),
+    signer_name TEXT NOT NULL,
+    meaning TEXT NOT NULL CHECK (meaning IN ('authorship','responsibility','review','approval')),
+    comment TEXT NOT NULL DEFAULT '',
+    record_hash TEXT NOT NULL,
+    signed_at TEXT NOT NULL,
+    UNIQUE (entity, entity_id, signer_id, meaning)
+  );
+  INSERT INTO signature_next SELECT id, entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at FROM signature;
+  DROP TABLE signature;
+  ALTER TABLE signature_next RENAME TO signature;
+  CREATE INDEX signature_entity ON signature(entity, entity_id);
+  CREATE TRIGGER signature_no_update BEFORE UPDATE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be changed'); END;
+  CREATE TRIGGER signature_no_delete BEFORE DELETE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be removed'); END;
+  `,
 ];
 
 export function openDb(file: string): DB {

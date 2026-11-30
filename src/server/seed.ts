@@ -3,7 +3,7 @@ import { createUser, setSetting, userCount } from './auth.js';
 import { createDashboard, pinView } from './dashboards.js';
 import { DB, bad, run, tx } from './db.js';
 import { receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus } from './extras.js';
-import { addProtocolVersion, createEntry, createProtocol, lockEntry } from './notebook.js';
+import { addProtocolVersion, approveProtocolVersion, createEntry, createProtocol, lockEntry } from './notebook.js';
 import { ResultRowInput, createResultSet } from './results.js';
 import { aliquot, createLocation, createSample, createType, updateSample } from './samples.js';
 
@@ -201,6 +201,9 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     const thawV1 = (db.prepare('SELECT id FROM protocol_version WHERE protocol_id = ? AND version = 1').get(thaw.id) as { id: number }).id;
     const ctg = createProtocol(J, { name: 'CellTiter-Glo viability assay', body_md: '1. Seed 5,000 cells per well in 90 µL in a white 96-well plate. Leave column 1 and 12 as controls.\n2. After 24 hours add 10 µL of compound at 10x final concentration, in triplicate.\n3. Incubate for 72 hours.\n4. Equilibrate the plate and the reagent to room temperature for 30 minutes.\n5. Add 100 µL of CellTiter-Glo reagent per well and shake for 2 minutes.\n6. Wait 10 minutes, then read luminescence.' });
     const ctgV = (db.prepare('SELECT id FROM protocol_version WHERE protocol_id = ? AND version = 1').get(ctg.id) as { id: number }).id;
+    // the lab head approves the protocols in use; the passaging protocol below is left waiting for approval
+    const head: Ctx = { ...D, actor: { ...D.actor, role: 'admin' } };
+    for (const v of [thawV1, thawV2, ctgV]) approveProtocolVersion(head, v, { password: pw.get(D) });
     createProtocol(M, { name: 'Passaging adherent cells', body_md: '1. Aspirate the medium and wash once with PBS.\n2. Add 2 mL of trypsin-EDTA and incubate at 37 °C for 3 to 5 minutes.\n3. Stop with 8 mL of complete medium.\n4. Split 1:5 to 1:10 into new flasks.\n5. Record the new passage number.' });
 
     /* notebook entries */

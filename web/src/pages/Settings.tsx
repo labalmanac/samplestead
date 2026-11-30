@@ -83,17 +83,19 @@ function People() {
 }
 
 function Security() {
-  const cfg = useLoad<{ session_idle_minutes: number }>(() => api.get('/settings/security'), []);
+  const cfg = useLoad<{ session_idle_minutes: number; require_approved_protocols: boolean }>(() => api.get('/settings/security'), []);
   const [idle, setIdle] = useState('');
-  useEffect(() => { if (cfg.data) setIdle(String(cfg.data.session_idle_minutes)); }, [cfg.data]);
+  const [approved, setApproved] = useState(false);
+  useEffect(() => { if (cfg.data) { setIdle(String(cfg.data.session_idle_minutes)); setApproved(cfg.data.require_approved_protocols); } }, [cfg.data]);
   if (!cfg.data) return <Loading what={cfg} />;
   return (
     <div className="card col">
-      <div><h2>Sign-in</h2><p className="muted" style={{ margin: 0 }}>Sign-ins, sign-outs and refused passwords are written to the history. Eight wrong passwords in ten minutes pause sign-in for that account.</p></div>
+      <div><h2>Sign-in and approvals</h2><p className="muted" style={{ margin: 0 }}>Sign-ins, sign-outs and refused passwords are written to the history. Eight wrong passwords in ten minutes pause sign-in for that account.</p></div>
       <div className="form-grid">
         <Field label="Sign out after minutes without activity" hint="0 keeps people signed in for 30 days"><input type="number" min={0} max={43200} step={1} value={idle} onChange={(e) => setIdle(e.target.value)} /></Field>
       </div>
-      <div><button disabled={idle === String(cfg.data.session_idle_minutes)} onClick={async () => { const r = await attempt(() => api.put('/settings/security', { session_idle_minutes: Number(idle) }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
+      <label className="row"><input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} /><span>An entry can only follow a protocol version that an admin has approved</span></label>
+      <div><button disabled={idle === String(cfg.data.session_idle_minutes) && approved === cfg.data.require_approved_protocols} onClick={async () => { const r = await attempt(() => api.put('/settings/security', { session_idle_minutes: Number(idle), require_approved_protocols: approved }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
     </div>
   );
 }

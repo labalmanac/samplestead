@@ -38,7 +38,7 @@ This is a template. Running it does not by itself make an installation validated
 | IQ-13 | Restore the latest backup to a separate folder and run `verify` on it. | The restored lab verifies. | | | |
 | IQ-14 | Create the first admin account, then the named accounts for the people who will run the OQ. Record the accounts and roles. | Accounts exist as listed. No shared accounts. | | | |
 | IQ-15 | Record the language model setting (Settings, Language model): none, a local model, or a hosted provider. | As decided in the validation plan. | | | |
-| IQ-16 | Record the security setting (Settings, People, Sign-in): minutes without activity before sign-out. | As decided in the validation plan. | | | |
+| IQ-16 | Record the settings under Settings, People, Sign-in and approvals: minutes without activity before sign-out, and whether entries must follow approved protocol versions. | As decided in the validation plan. | | | |
 
 ## Deviations
 

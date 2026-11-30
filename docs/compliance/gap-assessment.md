@@ -5,7 +5,7 @@ An audit of the samplestead code against the technical expectations of 21 CFR Pa
 Each finding has one of three states:
 
 - **Present**: the control was already in release 0.2.0.
-- **Added**: the control was built together with this assessment. Each has tests in `test/compliance.test.ts`.
+- **Added**: the control was built together with this assessment, in releases 0.3.0 and 0.4.0. Each has tests in `test/compliance.test.ts`.
 - **Missing**: the code does not do this. Either the lab covers it by procedure, or it is a reason not to use samplestead for that purpose.
 
 This is an assessment by the authors of the software, read against the code. It is not an independent audit, and it says nothing about how any one lab runs the software.
@@ -15,7 +15,7 @@ This is an assessment by the authors of the software, read against the code. It 
 | Area | Present | Added | Missing |
 |---|---|---|---|
 | Audit trail | Append-only log with before and after values, hash chain, verification | Reason for change, sign-in events, full export, export of the trail is itself logged | External anchoring of the chain, alerts, a review workflow, a reason prompt on every edit |
-| Electronic signatures | A second-person review of locked entries, by click | Signatures with password re-entry, printed name, time, meaning, record fingerprint, shown and printed with the entry | Signatures on samples, results and protocols; approval workflows; cryptographic (PKI) signatures |
+| Electronic signatures | A second-person review of locked entries, by click | Signatures with password re-entry, printed name, time, meaning, record fingerprint, shown and printed with the entry. Approval signatures on protocol versions. Signatures on attached files | Signatures on sample and result records; multi-step approval workflows; a document library; cryptographic (PKI) signatures |
 | Record immutability | Locked entries and versioned protocols held by application code, attachments stored by hash | The same rules held by database triggers, write protection of attachments, reviews, signatures and result values, a re-hash of attached files | Samples are edited in place; result sets can be deleted; no retention or archive management |
 | Access control | Named accounts, scrypt hashes, two roles, failed sign-in throttle, sessions ended on password change | Sign-in history in the audit trail, idle timeout, password check without a new session, lockout shared with signing | Password ageing and history, multi-factor sign-in, single sign-on, finer roles, alerts on failed attempts |
 
@@ -52,8 +52,8 @@ Part 11 reference: §11.50, §11.70, §11.100, §11.200, §11.300.
 | 2.5 | Signatures are unique to one person and not reassigned | Present | Usernames are unique (case-insensitive) and accounts are never deleted, so a username cannot be given to someone else. |
 | 2.6 | The reviewer is someone other than the author | Present | `reviewEntry()` refuses the author, refuses a draft, and takes one review per person. |
 | 2.7 | Entries locked before this release | Missing | They carry no signature. They stay locked and are now protected by the database triggers, but there is no signature to show for them. |
-| 2.8 | Signatures on records other than notebook entries | Missing | Samples, result sets and protocol versions cannot be signed. A lab that must sign results can attach them to an entry and sign the entry. |
-| 2.9 | Approval workflows | Missing | There is no "approve before use" state for protocols or results, and no configurable signing order. The `approval` meaning exists in the schema and is not yet used by the application. |
+| 2.8 | Signatures on documents other than notebook entries | Added, in part | A protocol version can be approved by signature, and any attached file (a report, a certificate, a raw data file) can be signed as author, reviewer or approver. Sample records and result sets cannot be signed directly: sign the raw file attached to the result set, or an entry that refers to them. There is no library for documents that belong to no entry, sample or result set. |
+| 2.9 | Approval before use | Added, in part | An admin approves a protocol version by signing it, and a setting holds entries to approved versions. The approval is one signature by one admin: there is no chain of several approvers, no configurable signing order, no effective date and no periodic review reminder. The author of a version can also be its approver if they are an admin, and the signature shows it. Results have no approval state. |
 | 2.10 | Cryptographic signatures | Missing | A signature is a protected database row, not a PKI signature. It cannot be verified without the database. |
 | 2.11 | Identity is verified before an account is issued, and signers are told their signature is binding | Missing | Procedural. §11.100(b) and (c) are duties of the organisation. |
 | 2.12 | Password ageing, recall and loss handling | Missing | No expiry, no history, no forced change at first sign-in. An admin can reset a password or deactivate an account, which ends its sessions. |
@@ -92,7 +92,7 @@ Part 11 reference: §11.10(d), (g), §11.300.
 | 4.6 | Unattended sessions end | Added | An admin can set an idle time in Settings. A session idle for longer is ended and the timeout is written to the audit trail. The default is off, and a session lasts at most 30 days. |
 | 4.7 | Sessions end when credentials change | Present | A password change or a deactivation ends every session of that account. |
 | 4.8 | The assistant has no more access than it needs | Present | The model's queries run on a read-only connection, are limited to one SELECT, and cannot name account, session or settings tables. It cannot write: it proposes, a person confirms. |
-| 4.9 | Fine-grained authority | Missing | No read-only role, no per-project or per-record permissions, no separate "may sign" right. Every member can create and edit samples and draft entries. |
+| 4.9 | Fine-grained authority | Missing | No read-only role, no per-project or per-record permissions, no separate "may sign" right beyond approval of protocols being for admins. Every member can create and edit samples and draft entries. |
 | 4.10 | Strong authentication | Missing | No multi-factor sign-in, no single sign-on, no password complexity rule beyond length, no expiry. |
 | 4.11 | Attempts at unauthorised use are reported at once | Missing | They are recorded in the audit trail only (see 1.11). |
 | 4.12 | Transport security | Missing | No TLS in the server. It listens on localhost by default and needs a TLS reverse proxy for network use (`--https-only` marks the cookie Secure). |

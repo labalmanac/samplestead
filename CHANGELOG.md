@@ -2,6 +2,22 @@
 
 Changes that matter to someone running samplestead. Dates are release dates.
 
+## 0.4.0 (2026-11-30)
+
+Signed documents. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
+
+### Added
+
+- **Approval of protocol versions.** An admin approves a version by signing it with their password. The protocol page shows who approved each version and when, and marks versions that are not approved. An approval covers one version, so a new version starts without one.
+- **A setting to hold entries to approved protocols** (Settings, People, Sign-in and approvals). Off by default. With it on, an unapproved version cannot be chosen for an entry, and an entry that follows one cannot be locked.
+- **Signatures on attached files.** Any file attached to an entry, a sample or a result set can be signed as author, reviewer or approver. The signature is bound to the file's SHA-256 and name.
+- `samplestead verify` checks these signatures with the others.
+
+### Worth knowing before you upgrade
+
+- The database moves to schema version 4 on first start. Take a backup first. The signature table is rebuilt to accept the new kinds of record, and existing signatures are carried over unchanged.
+- The demo lab now has approved protocols and one that waits for approval.
+
 ## 0.3.0 (2026-11-30)
 
 Controls and documents for labs that work under data integrity rules. Nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).

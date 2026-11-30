@@ -9,21 +9,34 @@ import { Icon } from '../brand/icons';
 const linkCode = (code: string) => href.sample(code);
 
 export function Attachments({ ownerKind, ownerId, readOnly }: { ownerKind: 'entry' | 'sample' | 'result_set'; ownerId: number; readOnly?: boolean }) {
-  const list = useLoad<{ id: number; filename: string; mime: string; size: number; created_at: string }[]>(() => api.get(`/attachments?owner_kind=${ownerKind}&owner_id=${ownerId}`), [ownerKind, ownerId]);
+  const { me } = useSession();
+  const list = useLoad<{ id: number; filename: string; mime: string; size: number; created_at: string; signatures: Signature[] }[]>(() => api.get(`/attachments?owner_kind=${ownerKind}&owner_id=${ownerId}`), [ownerKind, ownerId]);
   const input = useRef<HTMLInputElement>(null);
+  const [signing, setSigning] = useState<{ id: number; filename: string } | null>(null);
   const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`);
   const add = async (files: FileList | null) => {
     for (const f of Array.from(files ?? [])) await attempt(() => api.upload(`/attachments?owner_kind=${ownerKind}&owner_id=${ownerId}`, f), `${f.name} attached`);
     list.reload();
     if (input.current) input.current.value = '';
   };
+  const sign = async (password: string, comment: string, meaning: string) => {
+    if (!(await attempt(() => api.post(`/attachments/${signing!.id}/sign`, { password, comment, meaning }), 'File signed'))) return false;
+    setSigning(null);
+    list.reload();
+    return true;
+  };
   return (
     <div className="col" style={{ gap: 6 }}>
+      {signing && <SignDialog title="Sign a file" action="Sign" what="file" name={me.display_name} meanings={[['review', 'Reviewer'], ['approval', 'Approver'], ['authorship', 'Author']]} lead={`You sign ${signing.filename} exactly as it is stored. A signature cannot be withdrawn.`} onClose={() => setSigning(null)} onSign={sign} />}
       {list.data?.length === 0 && <div className="muted">No files attached.</div>}
       {list.data?.map((a) => (
-        <div key={a.id} className="row">
-          <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a><span className="muted small">{size(a.size)} · {a.created_at.slice(0, 10)}</span>
-          {a.mime.startsWith('image/') && a.mime !== 'image/svg+xml' && <img src={`/api/attachments/${a.id}`} alt={a.filename} style={{ maxHeight: 60, borderRadius: 'var(--radius-ctl)', border: '1px solid var(--border)' }} />}
+        <div key={a.id}>
+          <div className="row">
+            <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a><span className="muted small">{size(a.size)} · {a.created_at.slice(0, 10)}</span>
+            {a.mime.startsWith('image/') && a.mime !== 'image/svg+xml' && <img src={`/api/attachments/${a.id}`} alt={a.filename} style={{ maxHeight: 60, borderRadius: 'var(--radius-ctl)', border: '1px solid var(--border)' }} />}
+            <span className="grow" /><button className="sm ghost no-print" aria-label={`Sign ${a.filename}`} onClick={() => setSigning({ id: a.id, filename: a.filename })}>Sign</button>
+          </div>
+          {a.signatures.map((g) => <div key={g.id} className="small"><b>{g.signer_name}</b> <span className="badge plain">{MEANING[g.meaning] ?? g.meaning}</span> <span className="muted nowrap">{signedAt(g.signed_at)}</span>{g.comment && <span className="muted"> {g.comment}</span>}</div>)}
         </div>
       ))}
       {!readOnly && <div><input ref={input} type="file" multiple aria-label="Attach files" onChange={(e) => void add(e.target.files)} /><div className="muted small">Up to 50 MB each. Files cannot be removed once attached, so the record stays complete.</div></div>}
@@ -32,24 +45,26 @@ export function Attachments({ ownerKind, ownerId, readOnly }: { ownerKind: 'entr
 }
 
 interface Template { id: number; name: string; body_md: string }
-interface Signature { id: number; signer_id: number; signer_name: string; meaning: string; comment: string; signed_at: string; record_hash: string }
+export interface Signature { id: number; signer_id: number; signer_name: string; meaning: string; comment: string; signed_at: string; record_hash: string }
 
-const MEANING: Record<string, string> = { authorship: 'Author', responsibility: 'Responsible', review: 'Reviewer', approval: 'Approver' };
-const signedAt = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+export const MEANING: Record<string, string> = { authorship: 'Author', responsibility: 'Responsible', review: 'Reviewer', approval: 'Approver' };
+export const signedAt = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 
-/** Signing asks for the password again. The name, the time and the meaning are stored with the entry. */
-function SignDialog({ title, lead, name, meaning, action, onClose, onSign }: { title: string; lead: string; name: string; meaning: string; action: string; onClose: () => void; onSign: (password: string, comment: string) => Promise<boolean> }) {
+/** Signing asks for the password again. The name, the time and the meaning are stored with the record. */
+export function SignDialog({ title, lead, name, meaning, meanings, what = 'entry', action, onClose, onSign }: { title: string; lead: string; name: string; meaning?: string; meanings?: [string, string][]; what?: string; action: string; onClose: () => void; onSign: (password: string, comment: string, meaning: string) => Promise<boolean> }) {
   const [password, setPassword] = useState('');
   const [comment, setComment] = useState('');
+  const [chosen, setChosen] = useState(meanings?.[0]?.[0] ?? '');
   const [busy, setBusy] = useState(false);
   const close = useCallback(onClose, []);
-  const submit = async () => { setBusy(true); const ok = await onSign(password, comment); setBusy(false); if (!ok) setPassword(''); };
+  const submit = async () => { setBusy(true); const ok = await onSign(password, comment, chosen); setBusy(false); if (!ok) setPassword(''); };
   return (
     <Modal title={title} onClose={close} footer={<><button onClick={close}>Cancel</button><button className="primary" disabled={!password || busy} onClick={() => void submit()}>{action}</button></>}>
       <p style={{ marginTop: 0 }}>{lead}</p>
-      <p className="muted">Signing as <b>{name}</b>, as {meaning}. Your name, the date and time, and what the signature means are stored with the entry and printed with it.</p>
+      <p className="muted">Signing as <b>{name}</b>{meaning ? `, as ${meaning}` : ''}. Your name, the date and time, and what the signature means are stored with the {what} and shown with it.</p>
       <div className="col" style={{ gap: 10 }}>
         <Field label="Your password"><input type="password" autoComplete="current-password" value={password} onChange={(ev) => setPassword(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter' && password && !busy) void submit(); }} /></Field>
+        {meanings && <Field label="You sign as"><select value={chosen} onChange={(ev) => setChosen(ev.target.value)}>{meanings.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>}
         <Field label="Comment (optional)"><input value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} /></Field>
       </div>
     </Modal>
@@ -96,7 +111,7 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
   const area = useRef<HTMLTextAreaElement>(null);
   const [signing, setSigning] = useState<'lock' | 'review' | null>(null);
   const entry = useLoad<any>(() => (id ? api.get(`/entries/${id}`) : Promise.resolve(null)), [id]);
-  const protocols = useLoad<{ id: number; name: string; latest_version: number; latest_version_id: number; archived: number }[]>(() => api.get('/protocols'), []);
+  const protocols = useLoad<{ id: number; name: string; latest_version: number; latest_version_id: number; archived: number; latest_approved: number; approved_version_id: number | null; approved_version: number | null }[]>(() => api.get('/protocols'), []);
   const [f, setF] = useState<{ title: string; entry_date: string; body_md: string; protocol_version_id: number | null; samples: { id: number; code: string; name: string }[] } | null>(null);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [tab, setTab] = useState<'files' | 'history'>('files');
@@ -189,8 +204,11 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
                 <Field label="Protocol followed">
                   <select value={f.protocol_version_id ?? ''} onChange={(ev) => upd({ protocol_version_id: ev.target.value ? Number(ev.target.value) : null })}>
                     <option value="">None</option>
-                    {usedProtocol && !protocols.data?.some((p) => p.latest_version_id === usedProtocol.id) && <option value={usedProtocol.id}>{usedProtocol.name ?? 'Protocol'} (version {usedProtocol.version})</option>}
-                    {protocols.data?.filter((p) => !p.archived).map((p) => <option key={p.id} value={p.latest_version_id}>{p.name} (version {p.latest_version})</option>)}
+                    {usedProtocol && !protocols.data?.some((p) => p.latest_version_id === usedProtocol.id || (!p.latest_approved && p.approved_version_id === usedProtocol.id)) && <option value={usedProtocol.id}>{usedProtocol.name ?? 'Protocol'} (version {usedProtocol.version})</option>}
+                    {protocols.data?.filter((p) => !p.archived).flatMap((p) => [
+                      <option key={p.id} value={p.latest_version_id}>{p.name} (version {p.latest_version}{p.latest_approved ? ', approved' : ', not approved'})</option>,
+                      ...(!p.latest_approved && p.approved_version_id ? [<option key={`a${p.id}`} value={p.approved_version_id}>{p.name} (version {p.approved_version}, approved)</option>] : []),
+                    ])}
                   </select>
                 </Field>
               </div>
