@@ -152,7 +152,7 @@ describe('the web API', () => {
 
   it('locks an entry for good', async () => {
     const e = (await req('POST', '/api/entries', { title: 'Lock me', body_md: 'final' })).data;
-    expect((await req('POST', `/api/entries/${e.id}/lock`)).status).toBe(200);
+    expect((await req('POST', `/api/entries/${e.id}/lock`, { password: 'samplestead-demo' })).status).toBe(200);
     expect((await req('PATCH', `/api/entries/${e.id}`, { body_md: 'changed' })).status).toBeGreaterThanOrEqual(400);
   });
 });

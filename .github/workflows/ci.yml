@@ -9,21 +9,44 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # unit and API tests with coverage; the build fails under the floor set in vitest.config.ts
+      - run: npm run test:coverage
       - run: npm run build
       # real browser, real server, scripted stand-in for the language model
       - run: npm run test:e2e
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      # the integrity check of the built program on a fresh demo lab: audit chain, signatures, attached files
+      - name: Verify a demo lab
+        run: |
+          node dist/server/cli.js demo --data "$RUNNER_TEMP/verify-lab" --port 4399 &
+          server=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4399/api/state > /dev/null && break; sleep 1; done
+          kill "$server"
+          wait "$server" || true
+          node dist/server/cli.js verify --data "$RUNNER_TEMP/verify-lab"
+      - name: Bill of materials
+        run: npm run sbom
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+      - name: Upload coverage
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          files: coverage/lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: e2e-screenshots
           path: e2e-shots

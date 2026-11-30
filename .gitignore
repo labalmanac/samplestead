@@ -9,3 +9,5 @@ e2e-shots
 evals/results
 *.tgz
 docs-shots
+coverage
+sbom.cdx.json

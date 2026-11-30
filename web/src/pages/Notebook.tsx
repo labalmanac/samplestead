@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Markdown } from '../md';
 import { useSession } from '../App';
@@ -32,6 +32,29 @@ export function Attachments({ ownerKind, ownerId, readOnly }: { ownerKind: 'entr
 }
 
 interface Template { id: number; name: string; body_md: string }
+interface Signature { id: number; signer_id: number; signer_name: string; meaning: string; comment: string; signed_at: string; record_hash: string }
+
+const MEANING: Record<string, string> = { authorship: 'Author', responsibility: 'Responsible', review: 'Reviewer', approval: 'Approver' };
+const signedAt = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+
+/** Signing asks for the password again. The name, the time and the meaning are stored with the entry. */
+function SignDialog({ title, lead, name, meaning, action, onClose, onSign }: { title: string; lead: string; name: string; meaning: string; action: string; onClose: () => void; onSign: (password: string, comment: string) => Promise<boolean> }) {
+  const [password, setPassword] = useState('');
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
+  const close = useCallback(onClose, []);
+  const submit = async () => { setBusy(true); const ok = await onSign(password, comment); setBusy(false); if (!ok) setPassword(''); };
+  return (
+    <Modal title={title} onClose={close} footer={<><button onClick={close}>Cancel</button><button className="primary" disabled={!password || busy} onClick={() => void submit()}>{action}</button></>}>
+      <p style={{ marginTop: 0 }}>{lead}</p>
+      <p className="muted">Signing as <b>{name}</b>, as {meaning}. Your name, the date and time, and what the signature means are stored with the entry and printed with it.</p>
+      <div className="col" style={{ gap: 10 }}>
+        <Field label="Your password"><input type="password" autoComplete="current-password" value={password} onChange={(ev) => setPassword(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter' && password && !busy) void submit(); }} /></Field>
+        <Field label="Comment (optional)"><input value={comment} maxLength={2000} onChange={(ev) => setComment(ev.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
 
 export function NotebookPage() {
   const [q, setQ] = useState('');
@@ -71,7 +94,7 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
   const { me } = useSession();
   const templates = useLoad<Template[]>(() => (id ? Promise.resolve([]) : api.get('/templates')), [id]);
   const area = useRef<HTMLTextAreaElement>(null);
-  const [comment, setComment] = useState('');
+  const [signing, setSigning] = useState<'lock' | 'review' | null>(null);
   const entry = useLoad<any>(() => (id ? api.get(`/entries/${id}`) : Promise.resolve(null)), [id]);
   const protocols = useLoad<{ id: number; name: string; latest_version: number; latest_version_id: number; archived: number }[]>(() => api.get('/protocols'), []);
   const [f, setF] = useState<{ title: string; entry_date: string; body_md: string; protocol_version_id: number | null; samples: { id: number; code: string; name: string }[] } | null>(null);
@@ -97,11 +120,16 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
     const r = await attempt(() => (id ? api.patch(`/entries/${id}`, body) : api.post('/entries', body)), 'Saved');
     if (r) { setDirty(false); if (!id) go(`/notebook/${r.id}`); else entry.set(r); }
   };
-  const lock = async () => {
+  const lock = () => {
     if (dirty) { window.alert('Save your changes before locking.'); return; }
-    if (!window.confirm('Lock this entry? A locked entry can never be edited again. It becomes the finished record.')) return;
-    const r = await attempt(() => api.post(`/entries/${id}/lock`), 'Locked');
-    if (r) entry.reload();
+    setSigning('lock');
+  };
+  const sign = async (password: string, comment: string) => {
+    const r = await attempt(() => api.post(`/entries/${id}/${signing}`, { password, comment }), signing === 'lock' ? 'Locked and signed' : 'Signed as reviewed');
+    if (!r) return false;
+    setSigning(null);
+    entry.reload();
+    return true;
   };
   const saveTemplate = async () => {
     const name = window.prompt('Name of the template. An existing template with this name is replaced.', f.title);
@@ -130,8 +158,10 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
       if (!id) go(`/notebook/${entryId}`); else { entry.set({ ...saved, reviews: e?.reviews ?? [] }); }
     } catch (err) { toastError(err); }
   };
-  const review = async () => { if (await attempt(() => api.post(`/entries/${id}/review`, { comment }), 'Signed as reviewed')) { setComment(''); entry.reload(); } };
   const reviews: { id: number; reviewer_id: number; reviewer_name: string; comment: string; created_at: string }[] = e?.reviews ?? [];
+  const signatures: Signature[] = e?.signatures ?? [];
+  // entries reviewed before signatures existed keep their review line
+  const unsignedReviews = reviews.filter((r) => !signatures.some((s) => s.meaning === 'review' && s.signer_id === r.reviewer_id));
   const usedProtocol = e?.protocol;
   return (
     <Page title={id ? (locked ? e.title : 'Edit entry') : 'New entry'} sub={e ? <span className="row"><Status value={e.status} /><span>{e.author}</span>{locked && <span>locked {String(e.locked_at).slice(0, 10)}</span>}</span> : undefined}
@@ -144,9 +174,11 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
         {f.body_md.trim() && <button onClick={() => void saveTemplate()}>Save as template</button>}
         {id && <button onClick={() => window.print()}>Print</button>}
         {id && <a className="btn" href={`#/import/results?entry=${id}`}>Import results</a>}
-        {id && <button onClick={() => void lock()}>Lock</button>}
+        {id && <button onClick={lock}>Lock</button>}
         <button className="primary" disabled={!f.title.trim()} onClick={() => void save()}>Save</button>
       </>}>
+      {signing === 'lock' && <SignDialog title="Lock and sign" action="Lock and sign" name={me.display_name} meaning={e?.created_by === me.id ? 'its author' : 'the person responsible for closing it'} lead="A locked entry can never be edited again. It becomes the finished record, and locking it is your signature on it." onClose={() => setSigning(null)} onSign={sign} />}
+      {signing === 'review' && <SignDialog title="Sign as reviewed" action="Sign as reviewed" name={me.display_name} meaning="its reviewer" lead="You sign that you have read this entry. A review cannot be withdrawn." onClose={() => setSigning(null)} onSign={sign} />}
       <div className="grid-2">
         <div className="col">
           <div className="card col">
@@ -177,13 +209,15 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
           </div>
           {locked && (
             <div className="card col" style={{ gap: 8 }}>
-              <h2 style={{ margin: 0 }}>Review</h2>
+              <h2 style={{ margin: 0 }}>Signatures</h2>
+              {signatures.length === 0 && unsignedReviews.length === 0 && <div className="muted">This entry was locked before signatures were kept, so it carries none.</div>}
+              {signatures.map((s) => <div key={s.id} className="signed"><b>{s.signer_name}</b> <span className="badge plain">{MEANING[s.meaning] ?? s.meaning}</span> <span className="muted nowrap">{signedAt(s.signed_at)}</span>{s.comment && <div className="muted">{s.comment}</div>}</div>)}
+              {unsignedReviews.map((r) => <div key={`r${r.id}`}><b>{r.reviewer_name}</b> signed as reviewed on {r.created_at.slice(0, 10)}{r.comment && <div className="muted">{r.comment}</div>}</div>)}
               {reviews.length === 0 && <div className="muted">Not reviewed yet. A second person can sign here that they have read this entry.</div>}
-              {reviews.map((r) => <div key={r.id}><b>{r.reviewer_name}</b> signed as reviewed on {r.created_at.slice(0, 10)}{r.comment && <div className="muted">{r.comment}</div>}</div>)}
               {e.created_by !== me.id && !reviews.some((r) => r.reviewer_id === me.id) && (
-                <div className="row no-print"><input className="grow" aria-label="Review comment" placeholder="Comment (optional)" value={comment} onChange={(ev) => setComment(ev.target.value)} /><button className="primary" onClick={() => void review()}>Sign as reviewed</button></div>
+                <div className="row no-print"><button className="primary" onClick={() => setSigning('review')}>Sign as reviewed</button></div>
               )}
-              <div className="print-only signature">Author: {e.author} &nbsp; Locked: {String(e.locked_at).slice(0, 10)} &nbsp; Entry {e.id}</div>
+              <div className="print-only signature">Entry {e.id} &nbsp; Author: {e.author} &nbsp; Locked: {signedAt(String(e.locked_at))}{signatures.length > 0 && <> &nbsp; Record fingerprint: {signatures[0]!.record_hash.slice(0, 16)}</>}</div>
             </div>
           )}
           {id && (

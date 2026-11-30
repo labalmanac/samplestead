@@ -204,7 +204,7 @@ function flat(o: unknown, prefix = ''): Record<string, unknown> {
 }
 const HIDE = new Set(['updated_at', 'created_at', 'id', 'created_by', 'pw_hash']);
 const show = (v: unknown) => (v == null || v === '' ? 'empty' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-export interface AuditRow { id: number; at: string; actor_name: string; via: string; action: string; entity: string; entity_id: number | null; before: string | null; after: string | null }
+export interface AuditRow { id: number; at: string; actor_name: string; via: string; action: string; entity: string; entity_id: number | null; before: string | null; after: string | null; reason?: string | null }
 export function AuditDiff({ row }: { row: AuditRow }) {
   const parse = (s: string | null) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
   const before = flat(parse(row.before)), after = flat(parse(row.after));
@@ -222,6 +222,7 @@ export function HistoryList({ rows }: { rows: AuditRow[] }) {
         <div className="ev" key={r.id}>
           <div className="row"><span className="muted small nowrap">{fmtDate(r.at, true)}</span><b>{r.actor_name}</b><span>{r.action.replace(/_/g, ' ')}</span>{VIA[r.via] ? <span className="badge plain">{VIA[r.via]}</span> : null}</div>
           <AuditDiff row={r} />
+          {r.reason && <div className="muted small">Reason: {r.reason}</div>}
         </div>
       ))}
     </div>

@@ -1,5 +1,10 @@
 # samplestead
 
+[![CI](https://github.com/labalmanac/samplestead/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labalmanac/samplestead/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/labalmanac/samplestead/branch/main/graph/badge.svg)](https://codecov.io/gh/labalmanac/samplestead)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/labalmanac/samplestead/badge)](https://scorecard.dev/viewer/?uri=github.com/labalmanac/samplestead)
+[![License: MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
+
 A small lab notebook and sample tracker with a data assistant. One process, one file on disk, open source under MIT.
 
 Track samples and where they are stored, keep a dated notebook linked to those samples, import instrument results, and ask questions in plain words. The assistant answers by building a view (a table, a chart, a freezer box map, a lineage tree, a dose-response fit) out of read-only queries on your own data. Every view shows the queries behind it and can be pinned to a dashboard.
@@ -8,7 +13,7 @@ Track samples and where they are stored, keep a dated notebook linked to those s
 
 *The screenshots here come from the end-to-end test, where a scripted stand-in plays the language model. The views, the fit and the data are real output of the app.*
 
-> **What this is not.** samplestead is not validated software. It makes no claim of compliance with GxP, 21 CFR Part 11, ISO 17025 or any other regulation, and it has no electronic signatures. It is built for research labs that today keep samples in spreadsheets. Do not use it where a regulator expects a validated system.
+> **What this is not.** samplestead has not been validated for regulated use, and no regulator or accreditation body has assessed it. It has an audit trail, electronic signatures and write-protected records that are designed to support labs working under 21 CFR Part 11, ALCOA+ or ISO/IEC 17025, and [docs/compliance](docs/compliance/README.md) says clause by clause what it does and what it leaves to you. Meeting those rules takes validation, procedures and training at your site. The software cannot do that part.
 
 ## Try it in two minutes
 
@@ -63,13 +68,13 @@ With Docker: `docker compose up --build`, then open the same address. Data is ke
 | **Storage** | A tree of rooms, freezers, racks and boxes. Boxes have a grid. One sample per slot, enforced by the database. Move a vial by clicking it and then an empty slot. |
 | **Inventory** | Sample types marked as inventory get stock levels, low-stock warnings and expiry flags. Recording a use goes into the item's log. |
 | **Orders** | A shared order list. Anyone requests an item, or presses "Order more" on a low reagent. Receiving a delivery books it in as a new lot. |
-| **Notebook** | Markdown entries with a date, linked samples, the exact protocol version followed, and attachments. Templates for recurring entries. Paste or drop an image and it sits in the text. Locking an entry is one-way, and a second person can then sign it as reviewed. Entries print cleanly. |
+| **Notebook** | Markdown entries with a date, linked samples, the exact protocol version followed, and attachments. Templates for recurring entries. Paste or drop an image and it sits in the text. Locking an entry is one-way and is an electronic signature: you give your password again, and your name, the time and the meaning are kept with the entry. A second person can then sign it as reviewed. Entries print cleanly, signatures included. |
 | **Protocols** | Every edit is a new version. Old entries keep pointing at the version they used. |
 | **Results** | Import a table of measurements or the raw grid from a plate reader. Results link to samples by code. Each result set gets a plate map and, where there are doses, a fitted curve. |
 | **Import** | A wizard for spreadsheets: it proposes a sample type and a column mapping, checks every row, and imports all rows or none. |
 | **Ask** | Questions in plain words, answered with views. Changes are proposed, never made, until you confirm. |
 | **Dashboards** | Pin any view. A pinned view stores its queries, not its numbers, and runs again each time without the language model. Any view can be opened as its spec, edited by hand, run and pinned, so dashboards work with no model at all. |
-| **History** | An append-only log of every change with before and after values. Each entry carries a hash of the one before it, and the chain can be verified. |
+| **History** | An append-only log of every change with before and after values, the reason where one was given, and every sign-in. Each entry carries a hash of the one before it. One check verifies the chain, every signature and every attached file. Admins can download the whole log. |
 | **Out** | An automatic daily copy of the database (the newest 14 are kept in `<data>/backups`), a full SQLite backup on demand, a JSON export, and an `.eln` archive (RO-Crate). |
 | **MCP** | `samplestead mcp` exposes the same read tools and views to MCP clients, including coding agents such as Claude Code. |
 
@@ -209,6 +214,23 @@ samplestead verify  check the audit log
 samplestead reset-password --user NAME --password NEW
 ```
 
+## Regulated use, security and citing
+
+samplestead is not validated software, and nothing here claims that it meets a regulation. What it offers a regulated lab is a set of controls with tests, and plain documents about their limits.
+
+| | |
+|---|---|
+| [Regulated use](docs/compliance/README.md) | The controls in one page, and what you must add yourself. |
+| [Gap assessment](docs/compliance/gap-assessment.md) | The code audited against 21 CFR Part 11 and ALCOA+: present, added, missing. |
+| [Part 11 mapping](docs/compliance/part11-mapping.md) and [ISO/IEC 17025 mapping](docs/compliance/iso17025-mapping.md) | Clause by clause: what the software is designed to support, the test that checks it, and what stays with the lab. |
+| [Validation pack](docs/validation/README.md) | Requirements, a requirements-to-tests traceability matrix, and IQ, OQ and PQ templates to run at your site. |
+| [Security policy](SECURITY.md) | How to report a vulnerability, and how the project looks after its dependencies. |
+| [Changelog](CHANGELOG.md) | What changed in each release, and what to know before an upgrade. |
+
+Check a lab at any time with `node dist/server/cli.js verify --data ./my-lab`. It recomputes the audit chain, compares every signed entry with its signature, re-hashes every attached file, and exits with a non-zero status if anything does not match.
+
+`npm run sbom` writes a CycloneDX bill of materials for the installed dependency tree. To cite samplestead, use [CITATION.cff](CITATION.cff) or the "Cite this repository" button on GitHub.
+
 ## Development
 
 ```bash
@@ -216,8 +238,11 @@ npm run dev        # API server with reload, on :4173, data in ./data
 npm run dev:web    # web app with hot reload, on :5173, proxying /api
 npm run typecheck
 npm test
+npm run test:coverage   # the same tests with a coverage report and a floor
 npm run build && npm run test:e2e
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 Layout: `src/server` (data rules, API, assistant, MCP server), `src/shared/viewspec.ts` (the view catalog, shared by server and browser), `web/src` (React app; `web/src/views` is the catalog renderer), `web/mcp-app` (the same renderer packaged as one HTML file for MCP hosts), `evals` and `test`.
 

@@ -1,0 +1,29 @@
+# Attaches a CycloneDX bill of materials to each published release.
+name: Release SBOM
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run sbom
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mv sbom.cdx.json "samplestead-$TAG.cdx.json"
+          gh release upload "$TAG" "samplestead-$TAG.cdx.json" --repo "$GITHUB_REPOSITORY" --clobber

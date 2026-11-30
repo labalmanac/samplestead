@@ -1,6 +1,6 @@
 {
   "name": "samplestead",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views.",
   "license": "MIT",
   "type": "module",
@@ -10,7 +10,11 @@
   "files": [
     "dist",
     "skills",
+    "docs/compliance",
+    "docs/validation",
     "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
@@ -22,6 +26,9 @@
     "build": "tsc -p tsconfig.server.json && vite build --config web/vite.config.ts && vite build --config web/vite.mcp.config.ts",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "sbom": "npm sbom --sbom-format cyclonedx --sbom-type application > sbom.cdx.json",
+    "verify": "node dist/server/cli.js verify",
     "start": "node dist/server/cli.js serve",
     "eval": "tsx evals/run.ts",
     "test:e2e": "node test/e2e/run.mjs && node test/e2e/demo-replay.mjs && node test/e2e/mcp-smoke.mjs",
@@ -43,6 +50,7 @@
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "@vitest/coverage-v8": "^2.1.9",
     "dompurify": "^3.2.0",
     "marked": "^15.0.0",
     "puppeteer-core": "^23.0.0",
@@ -67,5 +75,13 @@
     "inventory",
     "mcp",
     "sqlite"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/labalmanac/samplestead.git"
+  },
+  "bugs": {
+    "url": "https://github.com/labalmanac/samplestead/issues"
+  },
+  "homepage": "https://github.com/labalmanac/samplestead#readme"
 }

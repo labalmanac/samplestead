@@ -26,7 +26,7 @@ export function samplesTable(db: DB, query: SampleQuery = {}): { headers: string
   };
 }
 
-const DUMP_TABLES = ['sample_type', 'location', 'sample', 'protocol', 'protocol_version', 'entry', 'entry_sample', 'attachment', 'result_set', 'result', 'dashboard', 'pinned_view', 'audit'];
+const DUMP_TABLES = ['sample_type', 'location', 'sample', 'protocol', 'protocol_version', 'entry', 'entry_sample', 'attachment', 'result_set', 'result', 'dashboard', 'pinned_view', 'entry_review', 'signature', 'audit'];
 const JSON_COLS: Record<string, string[]> = { sample_type: ['schema'], sample: ['fields'], result: ['extra'], pinned_view: ['spec'], audit: ['before', 'after'] };
 
 /** Everything in the database as one JSON document. Passwords, sessions and settings are left out. */

@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      # the charting stack moves together
+      vega:
+        patterns: ["vega", "vega-*"]
+      test-tools:
+        patterns: ["vitest", "@vitest/*", "puppeteer-core"]
+      build-tools:
+        patterns: ["vite", "vite-*", "@vitejs/*", "typescript", "tsx"]
+      types:
+        patterns: ["@types/*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

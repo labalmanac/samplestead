@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Ctx, audit } from './audit.js';
 import { DB, all, bad, get, notFound, now, run, tx } from './db.js';
 import { reindex } from './search.js';
+import { authorizeSignature, writeSignature } from './signatures.js';
 
 /* ───────────────────────── protocols ───────────────────────── */
 
@@ -149,13 +150,19 @@ export function updateEntry(ctx: Ctx, id: number, patch: Partial<EntryInput>) {
     return getEntry(ctx.db, id);
   });
 }
-/** Locking is one-way. A locked entry is a finished record. */
-export function lockEntry(ctx: Ctx, id: number) {
+/**
+ * Locking is one-way. A locked entry is a finished record, and locking it is a signature:
+ * the person gives their password again, and the signature is stored with the entry.
+ */
+export function lockEntry(ctx: Ctx, id: number, sign: { password: unknown; comment?: string }) {
+  authorizeSignature(ctx, sign?.password);
   return tx(ctx.db, () => {
     const before = entrySnapshot(ctx.db, id);
     if (before.status === 'locked') throw bad('This entry is already locked');
     run(ctx.db, `UPDATE entry SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ?`, now(), now(), id);
     audit(ctx, 'lock', 'entry', id, { status: 'draft' }, { status: 'locked' });
+    // the author signs for having written it; anyone else who closes it signs for taking responsibility
+    writeSignature(ctx, id, before.created_by === ctx.actor.id ? 'authorship' : 'responsibility', sign.comment);
     return getEntry(ctx.db, id);
   });
 }
@@ -195,4 +202,22 @@ export function readAttachment(db: DB, dataDir: string, id: number): { meta: Att
   const file = path.join(attachDir(dataDir), meta.sha256);
   if (!fs.existsSync(file)) throw notFound('Attachment file');
   return { meta, data: fs.readFileSync(file) };
+}
+
+/** Read every attachment file again and compare it with the SHA-256 kept in the database. */
+export function verifyAttachments(db: DB, dataDir: string): { ok: boolean; count: number; missing: number[]; altered: number[] } {
+  const missing: number[] = [], altered: number[] = [];
+  const seen = new Map<string, 'ok' | 'missing' | 'altered'>();
+  const rows = all<{ id: number; sha256: string }>(db, 'SELECT id, sha256 FROM attachment ORDER BY id');
+  for (const a of rows) {
+    let state = seen.get(a.sha256);
+    if (!state) {
+      const file = path.join(attachDir(dataDir), a.sha256);
+      state = !/^[0-9a-f]{64}$/.test(a.sha256) || !fs.existsSync(file) ? 'missing' : crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') === a.sha256 ? 'ok' : 'altered';
+      seen.set(a.sha256, state);
+    }
+    if (state === 'missing') missing.push(a.id);
+    if (state === 'altered') altered.push(a.id);
+  }
+  return { ok: !missing.length && !altered.length, count: rows.length, missing, altered };
 }

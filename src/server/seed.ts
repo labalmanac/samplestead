@@ -83,6 +83,8 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     const jun = createUser(sys, { username: 'jun', display_name: 'Jun Tanaka', password: `${DEMO_PASSWORD}-3`, role: 'member' });
     const as = (u: { id: number; display_name: string }): Ctx => ({ db, actor: { id: u.id, name: u.display_name, role: 'member' }, via: 'user', dataDir });
     const D = as(demo), M = as(maria), J = as(jun);
+    // locking and reviewing are signatures, and a signature needs the signer's password
+    const pw = new Map<Ctx, string>([[D, DEMO_PASSWORD], [M, `${DEMO_PASSWORD}-2`], [J, `${DEMO_PASSWORD}-3`]]);
     seedStarterTypes(D);
     const typeId = (name: string) => (db.prepare('SELECT id FROM sample_type WHERE name = ?').get(name) as { id: number }).id;
     const CL = typeId('Cell line'), PL = typeId('Plasmid'), AB = typeId('Antibody'), TS = typeId('Tissue'), CP = typeId('Compound'), RG = typeId('Reagent');
@@ -215,8 +217,8 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     const entryIds: number[] = [];
     for (const [who, title, offset, body, pv, sampleIds, lock] of entries) {
       const e = createEntry(who, { title, entry_date: day(offset), body_md: body, protocol_version_id: pv, sample_ids: sampleIds });
-      if (lock) lockEntry(who, e.id);
       backdate('entry', e.id, offset);
+      if (lock) lockEntry(who, e.id, { password: pw.get(who) });
       entryIds.push(e.id);
     }
 
@@ -271,8 +273,8 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     ];
     const laterIds = later.map(([who, title, offset, body, sampleIds]) => {
       const e = createEntry(who, { title, entry_date: day(offset), body_md: body, sample_ids: sampleIds });
-      lockEntry(who, e.id);
       backdate('entry', e.id, offset);
+      lockEntry(who, e.id, { password: pw.get(who) });
       return e.id;
     });
     // a BCA plate as it comes off the reader: standards in duplicate, each lysate in triplicate at a 1:10 dilution
@@ -331,7 +333,7 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     }
     saveTemplate(D, { name: 'Cell thaw record', body_md: '## Vial\n\nCode: \nPassage: \n\n## Thaw\n\n- Time out of the freezer: \n- Medium: \n- Flask: \n\n## Viability\n\n| Count | Live | Dead | Viability |\n| --- | --- | --- | --- |\n| 1 |  |  |  |\n\n## Notes\n' });
     saveTemplate(D, { name: 'Weekly stock check', body_md: '## Expired\n\n## Running low\n\n## Ordered\n\n## Notes\n' });
-    reviewEntry(M, entryIds[6], 'Raw file and plate layout checked against the result set.');
+    reviewEntry(M, entryIds[6], { password: pw.get(M), comment: 'Raw file and plate layout checked against the result set.' });
     // marks this database as the demo lab: with no model connected, Ask replays recorded answers for it
     setSetting(db, 'demo_lab', true);
     return { username: DEMO_USER, password: DEMO_PASSWORD };
