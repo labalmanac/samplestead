@@ -200,7 +200,7 @@ Not tested yet, and you should know it:
 - Uploaded files are served with a sandbox policy, and anything a browser could run (HTML, SVG) is always sent as a download.
 - The saved API key is kept in the lab database in plain form. Protect the data folder like any file that holds a secret, or pass the key as an environment variable instead.
 - Daily backups are written to the same disk as the data. They protect against a bad edit or a damaged file, not against a lost computer. Copy `<data>/backups` and `<data>/attachments` somewhere else on a schedule.
-- The audit chain detects edits made to the log from outside samplestead. It does not stop someone with access to the file from replacing the whole database.
+- The audit chain detects edits made to the log from outside samplestead. It does not stop someone with access to the file from replacing the whole database. To be able to show that afterwards, switch on anchoring: see below.
 
 ## Command line
 
@@ -211,6 +211,7 @@ samplestead mcp     [--data DIR] [--user NAME]
 samplestead export  [--format json|eln] [--out FILE]
 samplestead backup  write a copy of the database into <data>/backups now
 samplestead verify  check the audit log
+samplestead anchor  timestamp the audit log with an outside service
 samplestead reset-password --user NAME --password NEW
 ```
 
@@ -228,6 +229,16 @@ samplestead is not validated software, and nothing here claims that it meets a r
 | [Changelog](CHANGELOG.md) | What changed in each release, and what to know before an upgrade. |
 
 Check a lab at any time with `node dist/server/cli.js verify --data ./my-lab`. It recomputes the audit chain, compares every signed entry with its signature, re-hashes every attached file, and exits with a non-zero status if anything does not match.
+
+### Anchoring the audit trail
+
+The audit trail is a hash chain, so one hash stands for the whole history up to that point. An admin can have samplestead send that hash once a day to an outside timestamping service and keep the proof (Settings, People, Anchoring the history). Two kinds are supported, and both are off until an address is entered:
+
+- **OpenTimestamps** commits the hash to the Bitcoin block chain through a public calendar server such as `https://a.pool.opentimestamps.org`. It needs no wallet, coins or fees. The proof is a standard `.ots` file.
+- **RFC 3161** asks a timestamp authority of your choice for a signed timestamp. The proof is a standard timestamp response.
+
+Only the 32-byte hash leaves the server, never a record. Proofs are stored in the database, written to `anchors/` in the data folder, and listed on the History page. Copy them somewhere the server cannot write to. Later, `samplestead anchor --check audit-123.ots --data ./my-lab` tells you whether the audit trail still holds the entry that was timestamped. An anchor covers the history up to the entry it was taken on, so anything written since the last anchor is not covered yet.
+
 
 `npm run sbom` writes a CycloneDX bill of materials for the installed dependency tree. To cite samplestead, use [CITATION.cff](CITATION.cff) or the "Cite this repository" button on GitHub.
 

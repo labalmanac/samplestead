@@ -5,7 +5,7 @@ title: "samplestead"
 abstract: "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views."
 authors:
   - name: "The samplestead contributors"
-version: 0.4.0
+version: 0.5.0
 date-released: "2026-11-30"
 license: MIT
 repository-code: "https://github.com/labalmanac/samplestead"

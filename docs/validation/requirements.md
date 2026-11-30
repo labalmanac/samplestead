@@ -14,6 +14,10 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-AT-04 | A reason given for a change is stored with its audit entry and protected like the rest of the entry. |
 | URS-AT-05 | An admin can take the whole audit trail as a file, and taking it is itself recorded. |
 | URS-AT-06 | A result set cannot be deleted without a reason, and the deletion records the reason, the person and what was deleted. |
+| URS-AT-07 | With anchoring switched on by an admin, the hash of the newest audit entry, and nothing else, is sent to the timestamping services that were set up. The proof is stored, recorded in the audit trail, and cannot be changed or removed. With anchoring off, nothing is sent. |
+| URS-AT-08 | An OpenTimestamps proof is followed from the audit hash to the Bitcoin block it was committed to, and the block height and merkle root are stored once the calendar reports them. |
+| URS-AT-09 | An RFC 3161 timestamp is stored only when its signature is valid for the certificate it carries and it is about the hash that was sent in that request. |
+| URS-AT-10 | An audit trail that was rewritten after an anchor was taken is detected, by the stored anchors and by a proof file kept outside the database, also when its hash chain was rebuilt. |
 
 ## Electronic signatures
 

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { Fetch, anchorDue, anchorNow, anchorProof, checkProofFile, listAnchors, readOts, readTimestamp, saveAnchoring, verifyAnchors } from '../src/server/anchor.js';
 import { createApp } from '../src/server/api.js';
 import { audit, listAudit, verifyAudit } from '../src/server/audit.js';
 import { confirmPassword, createUser, login, logout, saveSecurity, updateUser, userFromToken } from '../src/server/auth.js';
@@ -527,5 +529,216 @@ describe('controls at the API', () => {
     expect(all.audit.length).toBeGreaterThan(5);
     expect(JSON.stringify(all)).not.toContain('scrypt$');
     expect((await req('GET', '/export/samples.csv')).status).toBe(200);
+  });
+});
+
+/* Stand-ins for the two kinds of timestamping service. Nothing in these tests leaves the machine. */
+const CALENDAR = 'https://calendar.test', TSA = 'http://tsa.test/tsr';
+const sha256 = (b: Buffer) => crypto.createHash('sha256').update(b).digest();
+const lenPrefixed = (b: Buffer) => Buffer.concat([Buffer.from([b.length]), b]);
+const reply = (status: number, body: Buffer = Buffer.alloc(0)) => ({ ok: status >= 200 && status < 300, status, arrayBuffer: async () => new Uint8Array(body).buffer as ArrayBuffer });
+
+/** An OpenTimestamps calendar, written out byte by byte from the file format so that it does not lean on the code under test. */
+function fakeCalendar() {
+  const nonce = Buffer.from('00112233445566778899aabbccddeeff', 'hex'), pre = Buffer.from('5e1f', 'hex'), txPrefix = Buffer.from('0100000001abcdef', 'hex');
+  const height = 812345;
+  const state = { confirmed: false, commitment: Buffer.alloc(0) };
+  const commit = (digest: Buffer) => sha256(Buffer.concat([pre, sha256(Buffer.concat([digest, nonce]))]));
+  const handle = (url: string, init?: { method?: string; body?: Uint8Array }) => {
+    if (url === `${CALENDAR}/digest` && init?.method === 'POST') {
+      state.commitment = commit(Buffer.from(init.body!));
+      // append(nonce), sha256, prepend(pre), sha256, then "pending at this calendar"
+      return reply(200, Buffer.concat([Buffer.from([0xf0]), lenPrefixed(nonce), Buffer.from([0x08, 0xf1]), lenPrefixed(pre), Buffer.from([0x08, 0x00]), Buffer.from('83dfe30d2ef90c8e', 'hex'), lenPrefixed(lenPrefixed(Buffer.from(CALENDAR)))]));
+    }
+    if (url === `${CALENDAR}/timestamp/${state.commitment.toString('hex')}`) {
+      if (!state.confirmed) return reply(404);
+      // prepend(txPrefix), sha256, sha256, then "in the Bitcoin block of this height" (the height as a varuint)
+      return reply(200, Buffer.concat([Buffer.from([0xf1]), lenPrefixed(txPrefix), Buffer.from([0x08, 0x08, 0x00]), Buffer.from('0588960d73d71901', 'hex'), lenPrefixed(Buffer.from([(height & 0x7f) | 0x80, ((height >> 7) & 0x7f) | 0x80, height >> 14]))]));
+    }
+    return null;
+  };
+  const merkleRoot = () => Buffer.from(sha256(sha256(Buffer.concat([txPrefix, state.commitment])))).reverse().toString('hex');
+  return { state, handle, height, merkleRoot };
+}
+
+/** An RFC 3161 timestamp authority: OpenSSL signs each request with a throwaway certificate. */
+function fakeTsa() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'samplestead-tsa-'));
+  const f = (n: string) => path.join(dir, n);
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', f('tsa.key'), '-out', f('tsa.crt'), '-days', '2', '-subj', '/CN=Test Timestamp Authority', '-addext', 'extendedKeyUsage=critical,timeStamping', '-addext', 'keyUsage=critical,digitalSignature'], { stdio: 'ignore' });
+  fs.writeFileSync(f('serial'), '01\n');
+  fs.writeFileSync(f('tsa.cnf'), ['[t]', `dir = ${dir}`, 'serial = $dir/serial', 'crypto_device = builtin', 'signer_cert = $dir/tsa.crt', 'signer_key = $dir/tsa.key', 'signer_digest = sha256', 'default_policy = 1.2.3.4.1', 'digests = sha256', 'accuracy = secs:1', 'ordering = no', 'tsa_name = no', 'ess_cert_id_chain = no', 'ess_cert_id_alg = sha256', ''].join('\n'));
+  const sign = (request: Buffer): Buffer => {
+    fs.writeFileSync(f('req.tsq'), request);
+    execFileSync('openssl', ['ts', '-reply', '-config', f('tsa.cnf'), '-section', 't', '-queryfile', f('req.tsq'), '-out', f('resp.tsr')], { stdio: 'ignore' });
+    return fs.readFileSync(f('resp.tsr'));
+  };
+  const requests: Buffer[] = [];
+  const handle = (url: string, init?: { method?: string; body?: Uint8Array }) => {
+    if (url !== TSA || init?.method !== 'POST') return null;
+    requests.push(Buffer.from(init.body!));
+    return reply(200, sign(requests[requests.length - 1]!));
+  };
+  /** OpenSSL's own verdict on a stored proof, as an independent check of what samplestead kept */
+  const opensslVerifies = (digestHex: string, proof: Buffer): boolean => {
+    fs.writeFileSync(f('check.tsr'), proof);
+    try { return /Verification: OK/.test(execFileSync('openssl', ['ts', '-verify', '-digest', digestHex, '-in', f('check.tsr'), '-CAfile', f('tsa.crt')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })); } catch { return false; }
+  };
+  return { handle, sign, requests, opensslVerifies, close: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+describe('anchoring the audit trail', () => {
+  let al: ReturnType<typeof makeLab>, cal: ReturnType<typeof fakeCalendar>, tsa: ReturnType<typeof fakeTsa>;
+  const sent: { url: string; body: Buffer | null }[] = [];
+  const net: Fetch = async (url, init) => {
+    sent.push({ url, body: init?.body ? Buffer.from(init.body) : null });
+    const r = cal.handle(url, init) ?? tsa.handle(url, init);
+    if (!r) throw new Error(`unexpected request to ${url}`);
+    return r;
+  };
+  const head = () => rows(al.db, 'SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1')[0]!;
+  beforeAll(() => { al = makeLab(); cal = fakeCalendar(); tsa = fakeTsa(); });
+  afterAll(async () => { tsa.close(); await al.close(); });
+
+  it('URS-AT-07 sends only the hash of the newest audit entry to the services an admin set up, and keeps the proofs where they cannot be removed', async () => {
+    // off until an admin gives an address, and then nothing is sent
+    expect(anchorDue(al.db)).toBe(false);
+    await expect(anchorNow(al.ctx, { fetch: net })).rejects.toThrow(/switched off/);
+    expect(sent).toHaveLength(0);
+    expect(() => saveAnchoring(al.ctx, { opentimestamps_url: 'http://plain.test' })).toThrow(/https/);
+    saveAnchoring(al.ctx, { opentimestamps_url: CALENDAR, rfc3161_url: TSA });
+    expect(anchorDue(al.db)).toBe(true);
+
+    const t = createType(al.ctx, { name: 'Plasmid', prefix: 'PL', schema: [] });
+    createSample(al.ctx, { type_id: t.id, name: 'pUC19' });
+    const h = head();
+    const r = await anchorNow(al.ctx, { fetch: net });
+    expect(r.errors).toEqual([]);
+    expect(r.made.map((a) => [a.kind, a.audit_id, a.audit_hash, a.status])).toEqual([['opentimestamps', h.id, h.hash, 'pending'], ['rfc3161', h.id, h.hash, 'complete']]);
+
+    // what left the machine: the 32-byte hash to the calendar, and a timestamp request that holds the same hash and no record content
+    expect(sent.map((s) => s.url)).toEqual([`${CALENDAR}/digest`, TSA]);
+    expect(sent[0]!.body!.toString('hex')).toBe(h.hash);
+    expect(sent[1]!.body!.length).toBeLessThan(80);
+    expect(sent[1]!.body!.includes(Buffer.from(h.hash, 'hex'))).toBe(true);
+    expect(sent.some((s) => s.body?.includes('pUC19'))).toBe(false);
+
+    // each anchor is in the audit trail, on disk as a standard proof file, and write-protected
+    expect(rows(al.db, "SELECT action, entity_id, after FROM audit WHERE action = 'anchor' ORDER BY id").map((a) => [a.entity_id, JSON.parse(a.after).kind])).toEqual([[h.id, 'opentimestamps'], [h.id, 'rfc3161']]);
+    expect(fs.readdirSync(path.join(al.dataDir, 'anchors')).sort()).toEqual([`audit-${h.id}.ots`, `audit-${h.id}.tsr`]);
+    expect(() => al.db.exec('DELETE FROM anchor')).toThrow(/cannot be removed/);
+    expect(() => al.db.exec("UPDATE anchor SET audit_hash = 'x'")).toThrow(/cannot be changed/);
+    expect(() => al.db.exec("UPDATE anchor SET proof = x'00' WHERE status = 'complete'")).toThrow(/cannot be changed/);
+
+    // a second run with nothing new written anchors nothing, and a day must pass before the daily job asks again
+    const again = await anchorNow(al.ctx, { fetch: net });
+    expect(again.made).toEqual([]);
+    expect(again.skipped).toEqual(['opentimestamps', 'rfc3161']);
+    expect(verifyAnchors(al.db)).toMatchObject({ ok: true, count: 2, complete: 1, pending: 1, uncovered: 0, latest: { audit_id: h.id } });
+  });
+
+  it('URS-AT-08 follows an OpenTimestamps proof to its Bitcoin block once the calendar has committed it', async () => {
+    const a = listAnchors(al.db).find((x) => x.kind === 'opentimestamps')!;
+    expect(readOts(anchorProof(al.db, a.id)!.proof)).toEqual({ digest: a.audit_hash, bitcoin: [], pending: [CALENDAR] });
+    cal.state.confirmed = true;
+    const r = await anchorNow(al.ctx, { fetch: net });
+    expect(r.confirmed.map((x) => x.id)).toEqual([a.id]);
+    const proof = anchorProof(al.db, a.id)!;
+    expect(proof.anchor).toMatchObject({ status: 'complete', detail: { bitcoin: [{ height: cal.height, merkle_root: cal.merkleRoot() }] } });
+    // the stored file is the longer proof, and every step from the audit hash to the block's merkle root is recomputed on reading
+    expect(readOts(proof.proof)).toEqual({ digest: a.audit_hash, bitcoin: [{ height: cal.height, merkle_root: cal.merkleRoot() }], pending: [CALENDAR] });
+    expect(fs.readFileSync(path.join(al.dataDir, 'anchors', `audit-${a.audit_id}.ots`)).equals(proof.proof)).toBe(true);
+    expect(rows(al.db, "SELECT after FROM audit WHERE action = 'anchor_confirm'").map((x) => JSON.parse(x.after).bitcoin[0].height)).toEqual([cal.height]);
+    // a proof with one byte changed no longer leads from the hash to the same block
+    const bent = Buffer.from(proof.proof);
+    bent[bent.length - 30] ^= 1;
+    let same = true;
+    try { same = JSON.stringify(readOts(bent)) === JSON.stringify(readOts(proof.proof)); } catch { same = false; }
+    expect(same).toBe(false);
+  });
+
+  it('URS-AT-09 accepts an RFC 3161 timestamp only when it is signed and is about the hash that was sent', async () => {
+    const a = listAnchors(al.db).find((x) => x.kind === 'rfc3161')!;
+    const proof = anchorProof(al.db, a.id)!.proof;
+    const t = readTimestamp(proof);
+    expect(t).toMatchObject({ digest: a.audit_hash, signature_ok: true, signer: 'CN=Test Timestamp Authority' });
+    expect(Math.abs(Date.parse(t.time) - Date.parse(a.created_at))).toBeLessThan(120_000);
+    expect(a.attested_at).toBe(t.time);
+    // OpenSSL reads the request samplestead built and accepts the proof samplestead stored
+    expect(tsa.opensslVerifies(a.audit_hash, proof)).toBe(true);
+    expect(tsa.opensslVerifies('00'.repeat(32), proof)).toBe(false);
+
+    // a changed signature is seen on reading
+    const forged = Buffer.from(proof);
+    forged[forged.length - 1] ^= 1;
+    expect(readTimestamp(forged).signature_ok).toBe(false);
+
+    // an authority that answers for another hash, replays an old answer, or sends a broken signature is refused, and nothing is stored
+    createSample(al.ctx, { type_id: 1, name: 'pBR322' });
+    const before = listAnchors(al.db).length;
+    saveAnchoring(al.ctx, { opentimestamps_url: '' });
+    const bad = (answer: (req: Buffer) => Buffer): Fetch => async (_url, init) => reply(200, answer(Buffer.from(init!.body!)));
+    const otherHash = (req: Buffer) => { const r = Buffer.from(req); r[r.indexOf(Buffer.from(head().hash, 'hex'))] ^= 1; return tsa.sign(r); };
+    const brokenSig = (req: Buffer) => { const r = tsa.sign(req); r[r.length - 1] ^= 1; return r; };
+    expect((await anchorNow(al.ctx, { fetch: bad(otherHash) })).errors[0]!.message).toMatch(/different hash/);
+    expect((await anchorNow(al.ctx, { fetch: bad(() => proof) })).errors[0]!.message).toMatch(/different hash|different request/);
+    expect((await anchorNow(al.ctx, { fetch: bad(brokenSig) })).errors[0]!.message).toMatch(/signature on the timestamp is not valid/);
+    expect((await anchorNow(al.ctx, { fetch: async () => reply(503) })).errors[0]!.message).toMatch(/status 503/);
+    expect(listAnchors(al.db)).toHaveLength(before);
+    expect((await anchorNow(al.ctx, { fetch: net })).made.map((x) => x.kind)).toEqual(['rfc3161']);
+  });
+
+  it('lets only an admin take an anchor or change the services, and hands out the proof files', async () => {
+    const app = createApp({ db: al.db, dataDir: al.dataDir, runner: al.runner, llmOverride: null, anchorFetch: net });
+    createUser(al.ctx, { username: 'mel', display_name: 'Mel Member', password: BOB_PW, role: 'member' });
+    const session = async (username: string, password: string) => {
+      const res = await app.request('http://localhost/api/login', { method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json', 'x-samplestead': '1', origin: 'http://localhost' }, body: JSON.stringify({ username, password }) });
+      const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+      return (p: string, method = 'GET', body?: unknown) => app.request(`http://localhost/api${p}`, { method, headers: { host: 'localhost', cookie, 'content-type': 'application/json', 'x-samplestead': '1', origin: 'http://localhost' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    };
+    const mel = await session('mel', BOB_PW), ada = await session('ada', PW);
+    expect((await mel('/audit/anchors', 'POST', {})).status).toBe(403);
+    expect((await mel('/settings/anchoring')).status).toBe(403);
+    expect((await mel('/settings/anchoring', 'PUT', { rfc3161_url: '' })).status).toBe(403);
+    const list = await (await mel('/audit/anchors')).json() as { enabled: boolean; anchors: { id: number; kind: string }[] };
+    expect(list.enabled).toBe(true);
+    const made = await (await ada('/audit/anchors', 'POST', {})).json() as { made: { kind: string }[]; errors: unknown[] };
+    expect(made.errors).toEqual([]);
+    expect(made.made.map((m) => m.kind)).toEqual(['rfc3161']);
+    const proof = await ada(`/audit/anchors/${list.anchors[0]!.id}/proof`);
+    expect(proof.headers.get('content-disposition')).toMatch(/audit-\d+\.(ots|tsr)/);
+    expect(Buffer.from(await proof.arrayBuffer()).equals(anchorProof(al.db, list.anchors[0]!.id)!.proof)).toBe(true);
+    expect(((await (await ada('/audit/verify')).json()) as { anchors: { ok: boolean } }).anchors.ok).toBe(true);
+  });
+
+  it('URS-AT-10 detects an audit trail that was rewritten after it was anchored, from the stored anchors and from a proof file kept elsewhere', async () => {
+    const kept = fs.readFileSync(path.join(al.dataDir, 'anchors', `audit-${listAnchors(al.db).at(-1)!.audit_id}.tsr`));
+    const keptOts = fs.readFileSync(path.join(al.dataDir, 'anchors', `audit-${listAnchors(al.db).at(-1)!.audit_id}.ots`));
+    expect(verifyAnchors(al.db).ok).toBe(true);
+    expect(checkProofFile(al.db, kept)).toMatchObject({ kind: 'rfc3161', chain_intact: true, audit: { id: listAnchors(al.db).at(-1)!.audit_id } });
+    expect(checkProofFile(al.db, keptOts)).toMatchObject({ kind: 'opentimestamps', audit: { id: listAnchors(al.db).at(-1)!.audit_id } });
+    expect(() => checkProofFile(al.db, Buffer.from('not a proof'))).toThrow(/neither/);
+
+    // someone with the database file rewrites history and rebuilds the whole hash chain, so the chain alone looks intact
+    al.db.exec('DROP TRIGGER audit_no_update');
+    al.db.prepare("UPDATE audit SET actor_name = 'Somebody Else' WHERE id = 2").run();
+    // before the chain is rebuilt, the anchored entry still carries its old hash, and the broken chain before it is reported
+    expect(checkProofFile(al.db, kept)).toMatchObject({ audit: { id: listAnchors(al.db).at(-1)!.audit_id }, chain_intact: false });
+    let prev = rows(al.db, 'SELECT hash FROM audit WHERE id = 1')[0]!.hash as string;
+    for (const r of rows(al.db, 'SELECT * FROM audit WHERE id >= 2 ORDER BY id')) {
+      const fields: unknown[] = [r.at, r.actor_id, r.actor_name, r.via, r.action, r.entity, r.entity_id, r.before, r.after, prev];
+      if (r.reason != null) fields.push(r.reason);
+      const hash = crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+      al.db.prepare('UPDATE audit SET prev_hash = ?, hash = ? WHERE id = ?').run(prev, hash, r.id);
+      prev = hash;
+    }
+    expect(verifyAudit(al.db).ok).toBe(true);
+
+    const v = verifyAnchors(al.db);
+    expect(v.ok).toBe(false);
+    expect(v.mismatched).toEqual(listAnchors(al.db).map((a) => a.id).sort((a, b) => a - b));
+    // the proofs kept outside the database say the same, even if the anchor table had been replaced as well
+    expect(checkProofFile(al.db, kept).audit).toBeNull();
+    expect(checkProofFile(al.db, keptOts).audit).toBeNull();
   });
 });

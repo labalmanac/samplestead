@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './api.js';
 import { LlmClient, loadLlmConfig, makeClient } from './agent/llm.js';
-import { verifyAudit } from './audit.js';
+import { anchorDue, anchorNow, checkProofFile, loadAnchoring, verifyAnchors } from './anchor.js';
+import { systemCtx, verifyAudit } from './audit.js';
 import { listUsers, updateUser, userCount } from './auth.js';
 import { DB, openDb } from './db.js';
 import { exportEln, exportJson } from './exporters.js';
@@ -29,6 +30,8 @@ Commands
   export           Write a full export next to the data (--format json | eln)
   backup           Write a copy of the database into <data>/backups now (the server also does this once a day)
   verify           Check that the audit log, the signed records and the attached files have not been altered
+  anchor           Send the newest audit hash to the timestamping services set up in Settings and store the proofs
+                   (--check FILE compares a proof file you kept elsewhere with the audit log as it is now)
   reset-password   Set a new password for a user (--user NAME --password NEW)
 
 Options
@@ -118,6 +121,18 @@ async function main(): Promise<void> {
         setTimeout(tick, 5000).unref();
         setInterval(tick, 3600_000).unref();
       }
+      // one anchor a day while a timestamping service is set up, and an hourly look for outstanding confirmations
+      if (cmd === 'serve') {
+        const tick = () => {
+          if (!anchorDue(db)) return;
+          anchorNow(systemCtx(db, dataDir)).then((r) => {
+            for (const a of r.made) console.log(`Audit log anchored at entry ${a.audit_id} (${a.kind}).`);
+            for (const e of r.errors) console.error(`Anchoring failed (${e.kind}): ${e.message}`);
+          }).catch((e) => console.error('Anchoring failed:', e instanceof Error ? e.message : e));
+        };
+        setTimeout(tick, 8000).unref();
+        setInterval(tick, 3600_000).unref();
+      }
       const stop = () => { server.close(); void runner.close().then(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 1500).unref(); };
       process.on('SIGINT', stop);
       process.on('SIGTERM', stop);
@@ -154,8 +169,38 @@ async function main(): Promise<void> {
       console.log(sig.ok ? `Every signed record matches its signature (${sig.count} signatures).` : `Signed records have changed since they were signed. Signatures: ${sig.mismatched.join(', ')}.`);
       const files = verifyAttachments(db, dataDir);
       console.log(files.ok ? `Every attached file matches its fingerprint (${files.count} attachments).` : `Attached files are missing or have changed. Missing: ${files.missing.join(', ') || 'none'}. Changed: ${files.altered.join(', ') || 'none'}.`);
+      const anchors = verifyAnchors(db);
+      if (anchors.count) {
+        console.log(anchors.ok
+          ? `Every anchor matches the audit log (${anchors.count} anchors, ${anchors.pending} waiting for a Bitcoin block). The newest covers entry ${anchors.latest!.audit_id}; ${anchors.uncovered} entries have been written since.`
+          : `The audit log no longer matches what was anchored. Anchors: ${anchors.mismatched.join(', ')}.`);
+      } else if (loadAnchoring(db).opentimestamps_url || loadAnchoring(db).rfc3161_url) console.log('Anchoring is switched on, and no anchor has been taken yet.');
       db.close();
-      process.exitCode = r.ok && sig.ok && files.ok ? 0 : 1;
+      process.exitCode = r.ok && sig.ok && files.ok && anchors.ok ? 0 : 1;
+      return;
+    }
+    case 'anchor': {
+      const { db } = openLab(dataDir);
+      const check = str(opts.check);
+      if (check) {
+        const p = checkProofFile(db, fs.readFileSync(path.resolve(check)));
+        console.log(`${p.kind === 'opentimestamps' ? 'OpenTimestamps proof' : 'RFC 3161 timestamp'} for the hash ${p.digest}`);
+        if (p.rfc3161) console.log(`Signed at ${p.rfc3161.time}${p.rfc3161.signer ? ` by ${p.rfc3161.signer}` : ''}. Signature ${p.rfc3161.signature_ok ? 'valid for the certificate in the file' : 'not checked'}.`);
+        for (const b of p.opentimestamps?.bitcoin ?? []) console.log(`Leads to Bitcoin block ${b.height}, whose header must hold the merkle root ${b.merkle_root}.`);
+        for (const u of p.opentimestamps?.pending ?? []) console.log(`Accepted by ${u}.`);
+        if (p.audit && !p.chain_intact) console.log(`Entry ${p.audit.id} of the audit log carries this hash, but the log has been altered at or before that entry. Run "samplestead verify".`);
+        else console.log(p.audit ? `Entry ${p.audit.id} of the audit log (${p.audit.at}) carries this hash. The log up to that entry is as it was when the proof was made.` : 'No entry of the audit log carries this hash. The log has changed since the proof was made, or the proof is from another lab.');
+        db.close();
+        process.exitCode = p.audit && p.chain_intact ? 0 : 1;
+        return;
+      }
+      const r = await anchorNow({ db, actor: { id: null, name: 'command line' }, via: 'system', dataDir });
+      for (const a of r.made) console.log(`Anchored entry ${a.audit_id} with ${a.kind} (${a.source}). Proof: ${path.join(dataDir, 'anchors', `audit-${a.audit_id}.${a.kind === 'opentimestamps' ? 'ots' : 'tsr'}`)}`);
+      for (const a of r.confirmed) console.log(`The anchor of entry ${a.audit_id} has reached a Bitcoin block.`);
+      for (const k of r.skipped) console.log(`Nothing new to anchor with ${k}.`);
+      for (const e of r.errors) console.error(`${e.kind}: ${e.message}`);
+      db.close();
+      process.exitCode = r.errors.length ? 1 : 0;
       return;
     }
     case 'reset-password': {
