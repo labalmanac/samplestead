@@ -2,6 +2,27 @@
 
 Changes that matter to someone running samplestead. Dates are release dates.
 
+## 0.5.0 (2026-11-30)
+
+Anchoring of the audit trail. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
+
+### Added
+
+- **Anchors for the audit trail.** The audit trail is a hash chain, so the hash of its newest entry stands for every entry before it. samplestead can now send that one hash to a timestamping service and keep the proof that comes back. A trail that is rewritten later cannot match a proof that was made earlier, which covers the case the hash chain alone cannot: someone who replaces the database file and rebuilds the chain.
+- **Two kinds of anchor**, each off until an admin gives an address under Settings, People, Anchoring the history:
+  - **OpenTimestamps**, which commits the hash to the Bitcoin block chain through a public calendar server. No wallet, coins or fees are involved. The proof is a standard `.ots` file.
+  - **RFC 3161**, a signed timestamp from a timestamp authority of your choice. The proof is a standard timestamp response that `openssl ts -verify` accepts.
+- `samplestead anchor` takes an anchor now, and the server takes one a day while a service is set up. `samplestead anchor --check FILE` compares a proof file you kept elsewhere with the audit trail as it is now.
+- `samplestead verify` and the History page compare every stored anchor with the audit trail.
+- Each proof is also written to `<data>/anchors/`, can be downloaded from the History page, and is part of the JSON export.
+
+### Worth knowing before you upgrade
+
+- The database moves to schema version 5 on first start. Take a backup first. The upgrade adds one table and changes no existing record.
+- Anchoring makes outbound requests to the addresses an admin sets, and to the calendar servers an OpenTimestamps proof names. Only the 32-byte hash is sent. With both fields empty, samplestead makes no such request.
+- samplestead follows an OpenTimestamps proof to a Bitcoin block height and the merkle root that block must hold. It does not download Bitcoin block headers. Compare the root with a Bitcoin node or a block explorer, or run `ots verify` on the proof file.
+- samplestead checks the signature of an RFC 3161 timestamp against the certificate inside it. Whether that certificate belongs to an authority you trust is decided with `openssl ts -verify` and your own trust store.
+
 ## 0.4.0 (2026-11-30)
 
 Signed documents. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).

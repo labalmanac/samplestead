@@ -100,6 +100,24 @@ function Security() {
   );
 }
 
+function Anchoring() {
+  const cfg = useLoad<{ opentimestamps_url: string; rfc3161_url: string }>(() => api.get('/settings/anchoring'), []);
+  const [ots, setOts] = useState('');
+  const [tsa, setTsa] = useState('');
+  useEffect(() => { if (cfg.data) { setOts(cfg.data.opentimestamps_url); setTsa(cfg.data.rfc3161_url); } }, [cfg.data]);
+  if (!cfg.data) return <Loading what={cfg} />;
+  return (
+    <div className="card col">
+      <div><h2>Anchoring the history</h2><p className="muted" style={{ margin: 0 }}>Once a day, the fingerprint of the newest history entry is sent to a timestamping service, and the proof that comes back is stored. A history that was rewritten later cannot match a proof made earlier. Only the fingerprint leaves this server, never a record. Both are off while the fields are empty.</p></div>
+      <div className="form-grid">
+        <Field label="OpenTimestamps calendar (Bitcoin)" hint="For example https://a.pool.opentimestamps.org"><input type="url" value={ots} placeholder="Off" onChange={(e) => setOts(e.target.value)} /></Field>
+        <Field label="RFC 3161 timestamp authority" hint="The address your organisation's timestamp authority gives for requests"><input type="url" value={tsa} placeholder="Off" onChange={(e) => setTsa(e.target.value)} /></Field>
+      </div>
+      <div><button disabled={ots === cfg.data.opentimestamps_url && tsa === cfg.data.rfc3161_url} onClick={async () => { const r = await attempt(() => api.put('/settings/anchoring', { opentimestamps_url: ots.trim(), rfc3161_url: tsa.trim() }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
+    </div>
+  );
+}
+
 function Backups() {
   const b = useLoad<{ dir: string; backups: { file: string; size: number; at: string }[] }>(() => api.get('/backups'), []);
   return (
@@ -157,7 +175,7 @@ export function SettingsPage() {
     <Page title="Settings">
       <Tabs value={tab} onChange={setTab} options={admin ? [['model', 'Language model'], ['people', 'People'], ['data', 'Export and backup'], ['account', 'Your account']] : [['account', 'Your account']]} />
       {tab === 'model' && admin && <Model />}
-      {tab === 'people' && admin && <div className="col"><People /><Security /></div>}
+      {tab === 'people' && admin && <div className="col"><People /><Security /><Anchoring /></div>}
       {tab === 'data' && admin && <div className="col"><Backups /><Data /></div>}
       {tab === 'account' && <Account />}
     </Page>

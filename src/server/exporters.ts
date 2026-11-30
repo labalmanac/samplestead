@@ -42,6 +42,8 @@ export function exportJson(db: DB): Record<string, unknown> {
       return r;
     });
   }
+  // proofs are binary, so they travel as base64
+  out.anchor = all<Record<string, unknown> & { proof: Uint8Array; detail: string }>(db, 'SELECT * FROM anchor').map((r) => ({ ...r, detail: JSON.parse(r.detail), proof: Buffer.from(r.proof).toString('base64') }));
   return out;
 }
 

@@ -14,6 +14,10 @@ Each requirement from [requirements.md](requirements.md), the clauses it relates
 | URS-AT-04 | §11.10(e) | 7.5.2 | keeps the reason for a change with the audit entry | OQ-AT-4 |
 | URS-AT-05 | §11.10(b), (e) | 8.4.2 | gives an admin the whole audit trail as a file, and records that it was taken | OQ-AT-5 |
 | URS-AT-06 | §11.10(e) | 7.5.2 | asks for a reason before a result set is deleted and keeps it with the deletion | OQ-AT-4 |
+| URS-AT-07 | §11.10(c), (e) | 7.11.3 b) | sends only the hash of the newest audit entry to the services an admin set up, and keeps the proofs where they cannot be removed | OQ-AT-6 |
+| URS-AT-08 | §11.10(e) | 7.11.3 b) | follows an OpenTimestamps proof to its Bitcoin block once the calendar has committed it | OQ-AT-6 |
+| URS-AT-09 | §11.10(e) | 7.11.3 b) | accepts an RFC 3161 timestamp only when it is signed and is about the hash that was sent | OQ-AT-6 |
+| URS-AT-10 | §11.10(a), (c), (e) | 7.11.3 b) | detects an audit trail that was rewritten after it was anchored, from the stored anchors and from a proof file kept elsewhere | OQ-AT-7 |
 | URS-ES-01 | §11.200(a)(1) |  | asks for the password again at signing, and refuses and records a wrong one | OQ-ES-1 |
 | URS-ES-02 | §11.50(a) | 7.5.1 | stores the printed name, the date and time and the meaning of each signature | OQ-ES-2 |
 | URS-ES-03 | §11.50(b), §11.70 | 7.11.3 b) | binds a signature to its record: it cannot be changed, removed or left on an altered record | OQ-ES-3 |
@@ -49,11 +53,11 @@ The same matrix read the other way, for the clauses that have at least one softw
 
 | Clause | Requirements |
 |---|---|
-| §11.10(a) | URS-AT-03, URS-RI-07, URS-RI-08, URS-RI-09 |
+| §11.10(a) | URS-AT-03, URS-AT-10, URS-RI-07, URS-RI-08, URS-RI-09 |
 | §11.10(b) | URS-AT-05, URS-RI-06 |
-| §11.10(c) | URS-RI-02, URS-RI-04, URS-RI-05 |
+| §11.10(c) | URS-AT-07, URS-AT-10, URS-RI-02, URS-RI-04, URS-RI-05 |
 | §11.10(d) | URS-AC-01, URS-AC-02, URS-AC-06 |
-| §11.10(e) | URS-AT-01, URS-AT-02, URS-AT-03, URS-AT-04, URS-AT-05, URS-AT-06 |
+| §11.10(e) | URS-AT-01, URS-AT-02, URS-AT-03, URS-AT-04, URS-AT-05, URS-AT-06, URS-AT-07, URS-AT-08, URS-AT-09, URS-AT-10 |
 | §11.10(f) | URS-ES-05, URS-ES-09, URS-RI-01 |
 | §11.10(g) | URS-ES-04, URS-ES-07, URS-ES-10, URS-AC-02, URS-AC-08, URS-AC-09 |
 | §11.10(k) | URS-RI-03 |

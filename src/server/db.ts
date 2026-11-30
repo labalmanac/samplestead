@@ -343,6 +343,27 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER signature_no_update BEFORE UPDATE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be changed'); END;
   CREATE TRIGGER signature_no_delete BEFORE DELETE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be removed'); END;
   `,
+  /* 5: anchors, proofs from outside services that the audit trail existed in a given state */
+  `
+  CREATE TABLE anchor (
+    id INTEGER PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    audit_id INTEGER NOT NULL,
+    audit_hash TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('opentimestamps','rfc3161')),
+    source TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending','complete')),
+    proof BLOB NOT NULL,
+    attested_at TEXT,
+    detail TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE INDEX anchor_audit ON anchor(audit_id);
+  CREATE TRIGGER anchor_no_delete BEFORE DELETE ON anchor BEGIN SELECT RAISE(ABORT, 'an anchor cannot be removed'); END;
+  CREATE TRIGGER anchor_fixed BEFORE UPDATE ON anchor
+    WHEN OLD.status = 'complete' OR NEW.id IS NOT OLD.id OR NEW.created_at IS NOT OLD.created_at OR NEW.audit_id IS NOT OLD.audit_id
+      OR NEW.audit_hash IS NOT OLD.audit_hash OR NEW.kind IS NOT OLD.kind OR NEW.source IS NOT OLD.source OR NEW.attested_at IS NOT OLD.attested_at
+    BEGIN SELECT RAISE(ABORT, 'an anchor cannot be changed'); END;
+  `,
 ];
 
 export function openDb(file: string): DB {

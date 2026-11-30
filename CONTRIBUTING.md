@@ -18,6 +18,8 @@ npm test
 npm run build && npm run test:e2e   # needs Chrome; set CHROME_PATH if it is not found
 ```
 
+The anchoring tests sign timestamps with the `openssl` command, so it has to be on your path.
+
 What a pull request needs:
 
 1. **Tests.** New behaviour comes with a test. A bug fix comes with a test that fails without the fix. Coverage must stay above the floor in `vitest.config.ts`.

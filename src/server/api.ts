@@ -13,6 +13,7 @@ import { DEMO_ANSWERS } from './agent/demo-answers.js';
 import { replayClient } from './agent/replay.js';
 import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LLM, LlmClient, LlmConfig, LlmError, OLLAMA_BASE_URL, isLocalUrl, loadLlmConfig, makeClient } from './agent/llm.js';
 import { confirmProposal, getProposal, listProposals, rejectProposal } from './agent/proposals.js';
+import { Fetch, anchorNow, anchorProof, listAnchors, loadAnchoring, proofName, saveAnchoring, verifyAnchors } from './anchor.js';
 import { Ctx, audit, auditTable, cleanReason, history, listAudit, verifyAudit } from './audit.js';
 import { User, confirmPassword, createUser, getSetting, listUsers, loadSecurity, login, logout, saveSecurity, setSetting, updateUser, userCount, userFromToken } from './auth.js';
 import { createDashboard, deleteDashboard, getDashboard, listDashboards, pinView, renameDashboard, reorderViews, unpinView, updatePin } from './dashboards.js';
@@ -47,6 +48,8 @@ export interface AppDeps {
   replayDelayMs?: number;
   /** set when the server is only reachable over HTTPS, so the session cookie is marked Secure */
   secureCookies?: boolean;
+  /** tests stand in for the timestamping services here */
+  anchorFetch?: Fetch;
 }
 
 type Env = { Variables: { user: User; ctx: Ctx } };
@@ -433,7 +436,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   /* audit and search */
   api.get('/audit', (c) => c.json(listAudit(db, { limit: Number(c.req.query('limit')) || 100, offset: Number(c.req.query('offset')) || 0, entity: c.req.query('entity') || undefined, via: c.req.query('via') || undefined })));
-  api.get('/audit/verify', (c) => c.json({ ...verifyAudit(db), signatures: verifySignatures(db), attachments: verifyAttachments(db, dataDir) }));
+  api.get('/audit/verify', (c) => c.json({ ...verifyAudit(db), signatures: verifySignatures(db), attachments: verifyAttachments(db, dataDir), anchors: verifyAnchors(db) }));
+  api.get('/audit/anchors', (c) => { const s = loadAnchoring(db); return c.json({ enabled: !!(s.opentimestamps_url || s.rfc3161_url), anchors: listAnchors(db) }); });
+  api.post('/audit/anchors', async (c) => { admin(c); return c.json(await anchorNow(c.get('ctx'), { fetch: deps.anchorFetch })); });
+  api.get('/audit/anchors/:id/proof', (c) => {
+    const p = anchorProof(db, Number(c.req.param('id')));
+    if (!p) throw notFound('Anchor');
+    return download(new Uint8Array(p.proof), proofName(p.anchor), 'application/octet-stream');
+  });
   api.get('/export/audit.csv', (c) => {
     admin(c);
     const t = auditTable(db);
@@ -536,6 +546,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     audit(c.get('ctx'), 'update', 'settings', null, { provider: prev.provider, model: prev.model, base_url: prev.base_url }, { provider: next.provider, model: next.model, base_url: next.base_url, api_key_set: !!next.api_key });
     return c.json(maskedLlm());
   });
+  api.get('/settings/anchoring', (c) => { admin(c); return c.json(loadAnchoring(db)); });
+  api.put('/settings/anchoring', async (c) => { admin(c); return c.json(saveAnchoring(c.get('ctx'), await body(c))); });
   api.get('/settings/security', (c) => { admin(c); return c.json(loadSecurity(db)); });
   api.put('/settings/security', async (c) => { admin(c); return c.json(saveSecurity(c.get('ctx'), await body(c))); });
   api.post('/settings/llm/test', async (c) => {
