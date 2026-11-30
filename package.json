@@ -24,7 +24,7 @@
     "test": "vitest run",
     "start": "node dist/server/cli.js serve",
     "eval": "tsx evals/run.ts",
-    "test:e2e": "node test/e2e/run.mjs && node test/e2e/mcp-smoke.mjs",
+    "test:e2e": "node test/e2e/run.mjs && node test/e2e/demo-replay.mjs && node test/e2e/mcp-smoke.mjs",
     "prepack": "npm run build"
   },
   "dependencies": {

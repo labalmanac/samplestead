@@ -104,7 +104,7 @@ export interface TypeSchema { type: 'object'; properties: Record<string, FieldDe
 export interface SampleType { id: number; name: string; prefix: string; description: string; schema: TypeSchema; is_inventory: number; archived: number; sample_count: number }
 export interface Loc { id: number; parent_id: number | null; name: string; kind: string; grid_rows: number | null; grid_cols: number | null; notes: string; archived: number; path: string; sample_count: number }
 export interface Me { id: number; username: string; display_name: string; role: 'admin' | 'member' }
-export interface LlmState { configured: boolean; label: string | null; local: boolean; provider: string }
+export interface LlmState { configured: boolean; label: string | null; local: boolean; provider: string; replay?: boolean; examples?: string[] | null }
 
 /** Inputs for a sample type's own fields, built from its schema. */
 export function SchemaFields({ schema, value, onChange }: { schema: TypeSchema; value: Record<string, unknown>; onChange: (v: Record<string, unknown>) => void }) {

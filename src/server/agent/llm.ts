@@ -9,6 +9,7 @@ import { getSetting } from '../auth.js';
  *  - openai_compatible: any server speaking the chat-completions protocol, which covers Ollama,
  *    llama.cpp, vLLM and LM Studio, so the whole app can run with no data leaving the machine
  *  - mock: a scripted model for tests
+ * A fourth client, in replay.ts, plays recorded answers back for the demo lab.
  */
 
 export interface ToolDef { name: string; description: string; input_schema: Record<string, unknown> }
@@ -22,6 +23,10 @@ export interface LlmSession { send(input: SessionInput): Promise<ModelTurn> }
 export interface LlmClient {
   readonly label: string;
   readonly local: boolean;
+  /** set by the client that plays recorded answers back instead of calling a model */
+  readonly replay?: boolean;
+  /** the questions a replay client has answers for */
+  readonly examples?: string[];
   start(opts: { system: string; context: string; tools: ToolDef[]; history?: HistoryTurn[] }): LlmSession;
 }
 

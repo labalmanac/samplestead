@@ -21,7 +21,33 @@ npm run build
 node dist/server/cli.js demo
 ```
 
-Open http://127.0.0.1:4173 and sign in as `demo` with the password `samplestead-demo`. The demo lab has cell lines with lineage, plasmids, antibodies, reagents (some expired, some running low), protocols, notebook entries and a 96-well dose-response plate.
+Open http://127.0.0.1:4173 and sign in as `demo` with the password `samplestead-demo`. No API key is needed, for the demo lab or for its Ask page.
+
+The demo lab has data on every screen:
+
+- 69 samples of six types: cell lines with three levels of lineage (a master stock, the vials frozen from it, and a stable pool derived from one of those vials), plasmids, antibodies, mouse tissue with pieces and lysates, compounds, and reagents of which some are expired, some expire soon and some are running low.
+- Two freezers, a fridge and a cabinet, with five boxes that have slot grids.
+- 11 notebook entries by three people, 3 protocols (one with two versions), templates and a signed review.
+- Three result sets: a viability log, a 96-well dose-response plate with known midpoints, and a protein assay plate as it comes off a reader.
+- An order list with a requested, an ordered and a received item, a use log with thaws, and a starter dashboard.
+
+### Ask in the demo, without a model
+
+With no model connected, the Ask page of the demo lab runs in demo mode. It offers eight questions and answers them from recordings: where the HEK293 vials are (a box map), the dose-response fit, the lineage of a vial, expiring reagents, viability by passage, recent activity, the order list, and a change that becomes a proposal.
+
+A recording holds only what a model would have said: its tool calls and its closing sentences. On replay those tool calls go through the normal assistant loop, so the queries run again on the demo database, the server validates and fills every view, the curve fit is computed by samplestead, and a proposed change still waits for you to confirm it. A question that has no recording gets a plain "no recorded answer" and nothing is made up.
+
+The eight built-in answers were written by hand in the recording format. They are not the output of a model, and they say nothing about how well a real model answers. To replace them with real ones, connect a model once, record, and replay from then on with no key:
+
+```bash
+# ask the questions in the browser while a model is connected; each answer is written to the file
+SAMPLESTEAD_LLM_PROVIDER=anthropic SAMPLESTEAD_LLM_API_KEY=sk-ant-... node dist/server/cli.js demo --record my-answers.json
+
+# later, with no model and no key
+node dist/server/cli.js demo --answers my-answers.json
+```
+
+Recordings refer to records by code and id, so they fit the lab they were recorded on. That is why replay is offered for the demo lab only. As soon as a model is connected, in Settings or through the environment, the demo lab uses it instead.
 
 For your own lab, run `node dist/server/cli.js serve --data ./my-lab`. The first visit creates the admin account. Everything lives in that folder: `lab.db` (SQLite) and `attachments/`. Back it up by copying it, or use Settings, Export and backup.
 
@@ -61,7 +87,12 @@ With Docker: `docker compose up --build`, then open the same address. Data is ke
 
 ### Connecting a model
 
-Without a model, everything except the Ask page works. To turn Ask on, an admin picks one in Settings, or you set environment variables:
+Without a model, everything except the Ask page works, and in the demo lab Ask replays recorded answers (see above). There are two ways to ask your own questions:
+
+- **Inside samplestead**, on the Ask page. This needs a model that samplestead can call: a hosted one through an API key, or one running on your own machine. It is set up below.
+- **From an assistant you already use**, through the MCP server. samplestead then needs no model and no API key of its own, because the assistant on the other end does the thinking under whatever plan you have for it. See [Using it from an MCP client](#using-it-from-an-mcp-client).
+
+To turn the Ask page on, an admin picks a model in Settings, or you set environment variables:
 
 ```bash
 # A hosted model, through the Anthropic API
@@ -101,6 +132,20 @@ What it *can* get wrong: it can misread a question, write a query that answers a
 
 ## Using it from an MCP client
 
+`samplestead mcp` gives an MCP client the same read tools and views as the built-in assistant. The client brings its own model, so this is the way to ask free questions without giving samplestead an API key: a desktop assistant or a coding agent that you already pay for by subscription can do it. samplestead itself calls no model in this mode and sends nothing anywhere. What the client does with the rows it reads is up to that client and its provider.
+
+Build once (`npm install && npm run build`), and point the server at a lab folder. For the demo lab that is the folder the `demo` command made, `samplestead-demo-data`, so run `node dist/server/cli.js demo` once first. Use absolute paths, because the client starts the server from its own working directory.
+
+**Claude Desktop.** Open Settings, Developer, Edit Config, add the block below to `claude_desktop_config.json` and restart the app. On macOS the file is in `~/Library/Application Support/Claude/`, on Windows in `%APPDATA%\Claude\`.
+
+**Claude Code.** Register it from a terminal:
+
+```bash
+claude mcp add samplestead -- node /absolute/path/to/samplestead/dist/server/cli.js mcp --data /absolute/path/to/samplestead/samplestead-demo-data
+```
+
+**Any other MCP client** that starts servers over stdio takes the same command and arguments, usually in this shape:
+
 ```json
 {
   "mcpServers": {
@@ -112,6 +157,8 @@ What it *can* get wrong: it can misread a question, write a query that answers a
 }
 ```
 
+Then ask in the client, for example "Use samplestead: where are the HEK293 vials, and which are still available?". The web app can run at the same time on the same folder.
+
 Tools: `lab_guide`, `run_sql`, `search_records`, `get_record`, `show_view`, `propose_change`. `show_view` is an MCP App: hosts that support MCP Apps draw the view inline with the same components as the web app, and other hosts get the rows as text. Proposals filed over MCP wait in the web app under Ask, "Waiting for you". The MCP server acts for one lab member (`--user NAME`, default the first admin) and anyone who can start it can read the lab's data, so run it only on a machine you trust.
 
 `skills/samplestead/SKILL.md` is a skill file that teaches a coding agent how to use these tools well.
@@ -120,15 +167,18 @@ Tools: `lab_guide`, `run_sql`, `search_records`, `get_record`, `show_view`, `pro
 
 Tested in this repository (`npm test`, `npm run test:e2e`):
 
-- 82 automated tests of the data rules, the query guard, the curve fit (it recovers the IC50 values planted in the demo plate), import and export, the API, the assistant loop, the proposal flow, the use log, orders, reviews and backups.
+- 99 automated tests of the data rules, the query guard, the curve fit (it recovers the IC50 values planted in the demo plate), import and export, the API, the assistant loop, the proposal flow, the use log, orders, reviews and backups.
+- Every recorded demo answer is replayed against a freshly seeded demo lab: each tool call must succeed, each view must hold rows, and the proposal must wait. Recording a model and replaying the file is tested with a scripted model.
 - A worst-case injection test: a scripted model that obeys every malicious instruction tries 18 ways to read protected tables or write, sends links and images in its reply, and files a destructive proposal. Nothing is read, nothing is written, nothing leaves, and the proposal waits for a person.
 - An end-to-end run in real Chrome against the real server: 37 steps across every page, with no console errors and no content-policy violations from the app.
+- A second run in real Chrome on the demo lab with no model: 8 steps through demo mode on the Ask page (box map, curve fit, lineage, proposal, and a question with no recording).
 - The MCP server over stdio: tool listing, each tool, the view resource and the refusals.
 
 Not tested yet, and you should know it:
 
 - **How well a real model answers.** The checks above use scripted stand-ins for the model, so they prove the plumbing and the safety limits, not answer quality. `evals/` holds 36 questions with an answer key and 6 prompt-injection cases to measure exactly that. Run `npm run eval` with a model configured and it prints a score and saves it to `evals/results/`. No scores are published here because none have been measured.
-- The MCP view inside a real MCP host. The protocol side is checked. The drawing code is the same as the web app's.
+- The MCP server inside a real desktop assistant or coding agent, including the inline view. The protocol side is checked over stdio, and the drawing code is the same as the web app's, but the set-up steps above were written from those clients' documentation and not run against them here.
+- Recording a real model. The recorder is tested with a scripted model only, and the built-in demo answers are hand-written.
 - Importing the `.eln` export into another notebook such as eLabFTW.
 - The Docker image. The Dockerfile is written but was never built, because the build machine had no Docker daemon.
 - Windows. Development and tests ran on Linux.
@@ -151,7 +201,7 @@ Not tested yet, and you should know it:
 
 ```
 samplestead serve   [--data DIR] [--port 4173] [--host 127.0.0.1] [--https-only] [--no-backup]
-samplestead demo    start on a throwaway demo lab
+samplestead demo    start on a throwaway demo lab [--answers FILE] [--record FILE]
 samplestead mcp     [--data DIR] [--user NAME]
 samplestead export  [--format json|eln] [--out FILE]
 samplestead backup  write a copy of the database into <data>/backups now

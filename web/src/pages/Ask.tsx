@@ -12,7 +12,7 @@ interface PreviewRow { label: string; change: string; before?: Record<string, un
 export interface Proposal { id: number; kind: string; summary: string; preview: PreviewRow[]; status: string; result: string | null; created_at: string }
 interface Msg { role: 'user' | 'assistant'; text: string; views?: ViewData[]; proposals?: Proposal[]; steps?: Step[]; stopped?: string; model?: string; pending?: boolean; error?: string }
 
-const SUGGESTIONS = [
+const DEFAULT_SUGGESTIONS = [
   'Where are the HEK293 vials, and which ones are still available?',
   'Which reagents have expired or expire in the next 30 days?',
   'Fit the dose-response curves from the latest viability screen',
@@ -115,6 +115,8 @@ function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
 
 export function AskPage({ conversationId }: { conversationId: number | null }) {
   const { llm, me } = useSession();
+  // in demo mode the chips are the questions that have a recorded answer
+  const SUGGESTIONS = llm.replay && llm.examples?.length ? llm.examples : DEFAULT_SUGGESTIONS;
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [convId, setConvId] = useState<number | null>(conversationId);
   const [q, setQ] = useState('');
@@ -160,7 +162,7 @@ export function AskPage({ conversationId }: { conversationId: number | null }) {
   const elsewhere = (waiting.data ?? []).filter((p) => !inThread.has(p.id));
 
   return (
-    <Page title="Ask" sub={llm.configured ? <>Answers are built from queries on your lab's data. Using {llm.label}{llm.local ? ', running on this network' : ''}.</> : undefined}>
+    <Page title="Ask" sub={llm.replay ? <>Answers are built from queries on the demo lab's data. No language model is connected, so a fixed set of recorded answers is replayed.</> : llm.configured ? <>Answers are built from queries on your lab's data. Using {llm.label}{llm.local ? ', running on this network' : ''}.</> : undefined}>
       <div className="ask">
         <div className="convs no-print">
           <a href="#/ask" className={conversationId == null ? 'on' : ''} onClick={() => { setMsgs([]); setConvId(null); }}><b>New question</b></a>
@@ -175,6 +177,11 @@ export function AskPage({ conversationId }: { conversationId: number | null }) {
           {!llm.configured && (
             <div className="notice warning" style={{ marginBottom: 14 }}>
               No language model is connected yet, so questions cannot be answered. {me.role === 'admin' ? <>Add one in <a href="#/settings">Settings</a>: an Anthropic API key, or a model running on your own computer through Ollama.</> : 'Ask a lab admin to add one in Settings.'} Everything else works without it, including <a href="#/dashboards">dashboards</a>.
+            </div>
+          )}
+          {llm.replay && (
+            <div className="notice" style={{ marginBottom: 14 }}>
+              <b>Demo mode.</b> This lab has no language model, so Ask replays recorded answers to the questions below. The steps and the wording are replayed. The tables, charts, box maps and curve fits are built from the demo data each time, as they are with a model. Other questions get no answer here. {me.role === 'admin' ? <>To ask anything, connect a model in <a href="#/settings">Settings</a>, or use the MCP server from a desktop assistant.</> : null}
             </div>
           )}
           {elsewhere.length > 0 && (
@@ -204,7 +211,7 @@ export function AskPage({ conversationId }: { conversationId: number | null }) {
           </div>
           <div className="composer no-print">
             <form onSubmit={submit}>
-              <textarea aria-label="Your question" placeholder={llm.configured ? 'Ask about samples, storage, experiments or results' : 'Connect a language model in Settings to ask questions'} value={q} disabled={!llm.configured} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask(q); } }} />
+              <textarea aria-label="Your question" placeholder={llm.replay ? 'Pick one of the recorded questions, or type one of them' : llm.configured ? 'Ask about samples, storage, experiments or results' : 'Connect a language model in Settings to ask questions'} value={q} disabled={!llm.configured} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask(q); } }} />
               {busy ? <button type="button" onClick={() => abort.current?.abort()}>Stop</button> : <button className="primary" disabled={!llm.configured || !q.trim()}>Ask</button>}
             </form>
           </div>

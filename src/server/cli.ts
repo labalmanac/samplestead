@@ -4,11 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './api.js';
+import { LlmClient, loadLlmConfig, makeClient } from './agent/llm.js';
 import { verifyAudit } from './audit.js';
 import { listUsers, updateUser, userCount } from './auth.js';
 import { DB, openDb } from './db.js';
 import { exportEln, exportJson } from './exporters.js';
 import { backupIfDue, makeBackup } from './extras.js';
+import { DEMO_ANSWERS } from './agent/demo-answers.js';
+import { loadRecordings, recordingClient, replayClient } from './agent/replay.js';
 import { QueryRunner } from './queryrunner.js';
 import { DEMO_PASSWORD, DEMO_USER, seedDemo } from './seed.js';
 import { VERSION } from './version.js';
@@ -34,10 +37,13 @@ Options
   --user NAME      For mcp: the lab member the MCP client acts for (default: the first admin)
   --out FILE       For export: where to write the file
   --no-backup      For serve: do not take the automatic daily backup
+  --answers FILE   For demo: replay the recorded answers in FILE instead of the built-in ones
+  --record FILE    For serve and demo: write each answer of the connected model to FILE as a recording
 
 The assistant needs a language model. Set one in Settings, or with environment variables:
   SAMPLESTEAD_LLM_PROVIDER=anthropic   SAMPLESTEAD_LLM_API_KEY=...   (or ANTHROPIC_API_KEY)
   SAMPLESTEAD_LLM_PROVIDER=ollama      SAMPLESTEAD_LLM_MODEL=qwen3   (runs fully on your machine)
+The demo lab answers a fixed set of questions from recorded answers when no model is set, so it needs no key.
 `;
 
 function parseArgs(argv: string[]): { cmd: string; opts: Record<string, string | true> } {
@@ -85,7 +91,12 @@ async function main(): Promise<void> {
       const { db, file } = openLab(dataDir);
       const runner = new QueryRunner(file);
       const webDir = [path.resolve(here, '../web'), path.resolve(here, '../../dist/web')].find((d) => fs.existsSync(path.join(d, 'index.html')));
-      const app = createApp({ db, dataDir, runner, webDir, secureCookies: !!opts['https-only'] });
+      // With no model set up, the demo lab plays recorded answers back, so the Ask page works without a key.
+      const answersFile = str(opts.answers), recordFile = str(opts.record);
+      if (answersFile && cmd !== 'demo') throw new Error('--answers only works with the demo command');
+      const llmFallback = cmd === 'demo' ? replayClient(answersFile ? loadRecordings(path.resolve(answersFile)) : DEMO_ANSWERS, { delayMs: 350 }) : undefined;
+      const llmWrap = recordFile ? (c: LlmClient) => recordingClient(c, path.resolve(recordFile)) : undefined;
+      const app = createApp({ db, dataDir, runner, webDir, secureCookies: !!opts['https-only'], llmFallback, llmWrap, replayDelayMs: 350 });
       const port = Number(str(opts.port) ?? process.env.PORT ?? 4173);
       const hostname = str(opts.host) ?? process.env.HOST ?? '127.0.0.1';
       const server = serve({ fetch: app.fetch, port, hostname }, () => {
@@ -94,6 +105,8 @@ async function main(): Promise<void> {
         console.log(`Lab data: ${dataDir}`);
         if (!webDir) console.log('The web app has not been built yet. Run "npm run build", or "npm run dev:web" while developing.');
         if (cmd === 'demo') console.log(`Demo lab. Sign in as "${DEMO_USER}" with password "${DEMO_PASSWORD}".`);
+        if (llmFallback && !makeClient(loadLlmConfig(db))) console.log(`No model is connected, so Ask replays ${llmFallback.examples?.length ?? 0} recorded answers.`);
+        if (recordFile) console.log(`Answers from the connected model are recorded to ${path.resolve(recordFile)}`);
         else if (userCount(db) === 0) console.log('Open the address above to create the first account.');
         if (hostname !== '127.0.0.1' && hostname !== 'localhost') console.log('Listening beyond this computer. Put it behind HTTPS before using it across a network you do not control.');
       });

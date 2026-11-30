@@ -9,6 +9,8 @@ import { z } from 'zod';
 import { ViewSpecError } from '../shared/viewspec.js';
 import { AgentStep, ask, deleteConversation, getConversation, listConversations } from './agent/agent.js';
 import { suggestImportByRules, suggestImportWithModel } from './agent/assist.js';
+import { DEMO_ANSWERS } from './agent/demo-answers.js';
+import { replayClient } from './agent/replay.js';
 import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LLM, LlmClient, LlmConfig, LlmError, OLLAMA_BASE_URL, isLocalUrl, loadLlmConfig, makeClient } from './agent/llm.js';
 import { confirmProposal, getProposal, listProposals, rejectProposal } from './agent/proposals.js';
 import { Ctx, audit, history, listAudit, verifyAudit } from './audit.js';
@@ -36,6 +38,12 @@ export interface AppDeps {
   webDir?: string;
   /** tests inject a scripted model here */
   llmOverride?: LlmClient | null;
+  /** used while no model is set up: the demo lab passes a client that replays recorded answers */
+  llmFallback?: LlmClient;
+  /** wraps the configured model, for example to record its answers */
+  llmWrap?: (client: LlmClient) => LlmClient;
+  /** a pause per replayed turn, so recorded steps appear one after the other */
+  replayDelayMs?: number;
   /** set when the server is only reachable over HTTPS, so the session cookie is marked Secure */
   secureCookies?: boolean;
 }
@@ -50,10 +58,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
   const { db, dataDir, runner } = deps;
   const app = new Hono<Env>();
   const uploads = new Map<string, Upload>();
+  const demoReplay = replayClient(DEMO_ANSWERS, { delayMs: deps.replayDelayMs });
   const llm = (): { client: LlmClient | null; cfg: LlmConfig } => {
     const cfg = loadLlmConfig(db);
     if (deps.llmOverride !== undefined) return { client: deps.llmOverride, cfg };
-    return { client: makeClient(cfg), cfg };
+    const made = makeClient(cfg);
+    if (made) return { client: deps.llmWrap ? deps.llmWrap(made) : made, cfg };
+    // the demo lab, however it was loaded, answers from recordings until a model is connected
+    return { client: deps.llmFallback ?? (getSetting(db, 'demo_lab', false) ? demoReplay : null), cfg };
   };
 
   /* ───────── errors and headers ───────── */
@@ -105,7 +117,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   };
   const llmState = () => {
     const { client, cfg } = llm();
-    return { configured: !!client, label: client?.label ?? null, local: client?.local ?? false, provider: cfg.provider };
+    return { configured: !!client, label: client?.label ?? null, local: client?.local ?? false, provider: cfg.provider, replay: !!client?.replay, examples: client?.examples ?? null };
   };
 
   /* ───────── public: state, first-run setup, sign-in ───────── */

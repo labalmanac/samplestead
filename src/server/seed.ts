@@ -1,8 +1,8 @@
 import { Ctx } from './audit.js';
-import { createUser, userCount } from './auth.js';
+import { createUser, setSetting, userCount } from './auth.js';
 import { createDashboard, pinView } from './dashboards.js';
 import { DB, bad, run, tx } from './db.js';
-import { recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus } from './extras.js';
+import { receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus } from './extras.js';
 import { addProtocolVersion, createEntry, createProtocol, lockEntry } from './notebook.js';
 import { ResultRowInput, createResultSet } from './results.js';
 import { aliquot, createLocation, createSample, createType, updateSample } from './samples.js';
@@ -249,6 +249,42 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     }
     createResultSet(J, { name: 'Viability screen plate 1', assay: 'CellTiter-Glo', run_date: day(-6), entry_id: entryIds[6], notes: 'HEK293, 72 h treatment. Column 1 is the DMSO control, column 12 has no cells.' }, plate);
 
+    /* a line derived from a thawed vial, so the HEK293 family tree runs three levels deep */
+    const gfpPlasmid = (db.prepare(`SELECT id, code FROM sample WHERE name = 'pcDNA3.1-GFP'`).get() as { id: number; code: string });
+    const gfp = createSample(M, { type_id: CL, name: 'GFP-HEK293 stable pool', parent_id: hekVials[6].id, fields: { species: 'human', tissue: 'embryonic kidney', passage: 18, medium: 'DMEM + 10% FBS + 500 µg/mL G418', frozen_on: day(-3) }, location_id: box2.id, position: 'G1', quantity: 1, unit: 'vial', notes: `Stable pool made from ${hekVials[6].code} with ${gfpPlasmid.code}. Not clonal.` });
+    backdate('sample', gfp.id, -3);
+    const gfpVials = aliquot(M, gfp.id, { count: 3, quantity_each: 1, unit: 'vial', location_id: box2.id });
+    for (const k of gfpVials) { updateSample(M, k.id, { fields: { passage: 19, frozen_on: day(-3) } }); backdate('sample', k.id, -3); }
+
+    /* lysates made from the liver pieces, and the protein assay that measured them */
+    const pieces = db.prepare('SELECT id, code FROM sample WHERE parent_id = ? ORDER BY id').all(liver.id) as { id: number; code: string }[];
+    const lysates = pieces.slice(0, 2).map((piece, i) => {
+      const l = createSample(J, { type_id: TS, name: `Liver M-042 lysate ${i + 1}, RIPA`, parent_id: piece.id, fields: { organism: 'Mus musculus', organ: 'liver', donor: 'M-042', collected_on: day(-45), preservation: 'fresh frozen' }, location_id: box3.id, position: `C${i + 1}`, quantity: 400, unit: 'µL', notes: 'Cleared lysate in RIPA buffer with protease inhibitors.' });
+      updateSample(J, piece.id, { status: 'depleted', quantity: 0 });
+      backdate('sample', l.id, -7);
+      return l;
+    });
+    const later: [Ctx, string, number, string, number[]][] = [
+      [M, 'Transfected HEK293 with the GFP plasmid', -12, `Transfected cells from ${hekVials[6].code} with ${gfpPlasmid.code} using Lipofectamine 3000 in a 6-well plate. Started G418 selection at 500 µg/mL after 48 hours.`, [hekVials[6].id, gfpPlasmid.id]],
+      [J, 'Protein extraction from liver M-042', -7, `Homogenised ${pieces.slice(0, 2).map((x) => x.code).join(' and ')} in RIPA buffer on ice, cleared at 14,000 g for 15 minutes and kept the supernatants as ${lysates.map((l) => l.code).join(' and ')}. Protein was measured with the BCA kit, plate attached as a result set.`, [...pieces.slice(0, 2).map((x) => x.id), ...lysates.map((l) => l.id)]],
+      [M, 'Froze down the GFP-HEK293 pool', -3, `Most cells were green under the microscope after nine days of selection. Froze ${gfpVials.length} vials at passage 19 and kept one flask in culture.`, [gfp.id, ...gfpVials.map((k) => k.id)]],
+    ];
+    const laterIds = later.map(([who, title, offset, body, sampleIds]) => {
+      const e = createEntry(who, { title, entry_date: day(offset), body_md: body, sample_ids: sampleIds });
+      lockEntry(who, e.id);
+      backdate('entry', e.id, offset);
+      return e.id;
+    });
+    // a BCA plate as it comes off the reader: standards in duplicate, each lysate in triplicate at a 1:10 dilution
+    const bca: ResultRowInput[] = [];
+    [0, 125, 250, 500, 750, 1000, 1500, 2000].forEach((conc, i) => {
+      ['A', 'B'].forEach((row, rep) => bca.push({ well: `${row}${i + 1}`, analyte: 'absorbance', value: Math.round((0.09 + conc * 0.00055 + noise(0.008)) * 1000) / 1000, unit: 'A562', compound: `BSA standard ${conc} µg/mL`, replicate: rep + 1 }));
+    });
+    lysates.forEach((l, i) => {
+      [1, 2, 3].forEach((col, rep) => bca.push({ sample_id: l.id, well: `${'CD'[i]}${col}`, analyte: 'absorbance', value: Math.round((0.09 + [820, 640][i]! * 0.00055 + noise(0.008)) * 1000) / 1000, unit: 'A562', compound: 'lysate, diluted 1:10', replicate: rep + 1 }));
+    });
+    createResultSet(J, { name: 'BCA protein assay, liver lysates', assay: 'BCA', run_date: day(-7), entry_id: laterIds[1], notes: 'Rows A and B are the BSA standards. Rows C and D are the two lysates, diluted 1:10.' }, bca);
+
     /* a starter dashboard that works with no language model */
     const dash = createDashboard(D, 'Lab overview');
     pinView(D, dash.id, {
@@ -273,17 +309,31 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     });
 
     /* the use log, the order list, a template and a review */
-    recordEvent(M, hekVials[0].id, { kind: 'thaw', note: 'Thawed for expansion.' });
-    recordEvent(M, hekVials[6].id, { kind: 'thaw', note: 'Thawed for the viability screen.' });
-    recordEvent(J, liver.id, { kind: 'thaw', note: 'Brought to -20 °C for sectioning, then back on dry ice.' });
-    recordEvent(J, liver.id, { kind: 'note', note: 'Slight freezer burn on one edge. Trimmed before sectioning.' });
+    // use-log events carry the day they happened, not the day the demo was loaded
+    const event = (who: Ctx, sampleId: number, offset: number, input: { kind: 'thaw' | 'note'; note: string }) => {
+      const ev = recordEvent(who, sampleId, input);
+      run(db, 'UPDATE sample_event SET at = ? WHERE id = ?', new Date(Date.now() + offset * 86400_000).toISOString(), ev.event.id);
+    };
+    event(M, hekVials[0].id, -55, { kind: 'thaw', note: 'Thawed for expansion.' });
+    event(M, hekVials[6].id, -16, { kind: 'thaw', note: 'Thawed for the viability screen.' });
+    event(J, liver.id, -44, { kind: 'thaw', note: 'Brought to -20 °C for sectioning, then back on dry ice.' });
+    event(J, liver.id, -44, { kind: 'note', note: 'Slight freezer burn on one edge. Trimmed before sectioning.' });
     const reagent = (name: string) => (db.prepare('SELECT id FROM sample WHERE name = ?').get(name) as { id: number } | undefined)?.id;
     const ordered = [reagent('Opti-MEM'), reagent('Lipofectamine 3000')].filter((x): x is number => x != null);
     ordered.forEach((id, i) => { const o = requestOrder(D, { sample_id: id, quantity: i === 0 ? 2 : 1.5, note: 'From the week 47 stock check.' }); if (i === 0) setOrderStatus(D, o.id, 'ordered'); });
     requestOrder(J, { name: 'Cryovials, 2 mL, sterile', supplier: 'Corning', catalog_number: '430659', quantity: 500, unit: 'pcs' });
+    // one order that has already arrived, booked in as a new lot
+    const ctgKit = reagent('CellTiter-Glo');
+    if (ctgKit != null) {
+      const o = requestOrder(D, { sample_id: ctgKit, quantity: 1, note: 'From the week 47 stock check.' });
+      setOrderStatus(D, o.id, 'ordered');
+      receiveOrder(J, o.id, { quantity: 1, lot: 'L0000588', expires_on: day(420) });
+    }
     saveTemplate(D, { name: 'Cell thaw record', body_md: '## Vial\n\nCode: \nPassage: \n\n## Thaw\n\n- Time out of the freezer: \n- Medium: \n- Flask: \n\n## Viability\n\n| Count | Live | Dead | Viability |\n| --- | --- | --- | --- |\n| 1 |  |  |  |\n\n## Notes\n' });
     saveTemplate(D, { name: 'Weekly stock check', body_md: '## Expired\n\n## Running low\n\n## Ordered\n\n## Notes\n' });
     reviewEntry(M, entryIds[6], 'Raw file and plate layout checked against the result set.');
+    // marks this database as the demo lab: with no model connected, Ask replays recorded answers for it
+    setSetting(db, 'demo_lab', true);
     return { username: DEMO_USER, password: DEMO_PASSWORD };
   });
 }
