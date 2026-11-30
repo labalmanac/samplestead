@@ -144,9 +144,13 @@ await step('notebook: write, preview, save, lock', async () => {
   await clickText('.page-head button', 'Save');
   await waitText('Saved');
   await page.waitForFunction(() => /notebook\/\d+/.test(location.hash));
-  page.once('dialog', (d) => d.accept());
   await clickText('.page-head button', 'Lock');
+  await waitText('locking it is your signature');
+  await page.type('.modal input[type=password]', 'samplestead-demo');
+  await shot('entry-sign', false);
+  await clickText('.modal-foot button', 'Lock and sign');
   await waitText('Back to the notebook');
+  await waitText('Author');
   await shot('entry-locked', false);
 });
 await step('protocol versions', async () => { await nav('/protocols/1', 'Thawing cryopreserved cells'); await waitText('Version 2'); await shot('protocol', false); });
@@ -273,13 +277,18 @@ await step('notebook: start from a template and paste an image', async () => {
 });
 await step('notebook: a second person signs a locked entry', async () => {
   await nav('/notebook/1', 'Not reviewed yet');
-  await page.type('input[aria-label="Review comment"]', 'Read and agreed');
   await clickText('button', 'Sign as reviewed');
-  await waitText('signed as reviewed on');
+  await waitText('A review cannot be withdrawn');
+  await page.type('.modal input[type=password]', 'samplestead-demo');
+  await page.type('.modal input[maxlength]', 'Read and agreed');
+  await clickText('.modal-foot button', 'Sign as reviewed');
+  await waitText('Read and agreed');
+  await waitText('Reviewer');
   await shot('entry-review');
 });
 await step('dashboards: write a view by hand and pin it', async () => {
   await nav('/dashboards', 'Lab overview');
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Write a view')); // the button comes with the dashboard, after the list
   await clickText('button', 'Write a view');
   await page.waitForSelector('.modal textarea');
   await clickText('.modal-foot button', 'Run');

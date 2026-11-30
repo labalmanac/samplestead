@@ -12,6 +12,8 @@ export interface Ctx {
   actor: Actor;
   via: Via;
   dataDir: string;
+  /** why the change is made, when the person gave a reason; stored with the audit row */
+  reason?: string;
 }
 
 export const systemCtx = (db: DB, dataDir: string): Ctx => ({ db, actor: { id: null, name: 'system' }, via: 'system', dataDir });
@@ -20,10 +22,19 @@ const GENESIS = '0'.repeat(64);
 
 function rowHash(r: {
   at: string; actor_id: number | null; actor_name: string; via: string; action: string; entity: string;
-  entity_id: number | null; before: string | null; after: string | null; prev_hash: string;
+  entity_id: number | null; before: string | null; after: string | null; prev_hash: string; reason?: string | null;
 }): string {
-  const payload = JSON.stringify([r.at, r.actor_id, r.actor_name, r.via, r.action, r.entity, r.entity_id, r.before, r.after, r.prev_hash]);
+  const fields: unknown[] = [r.at, r.actor_id, r.actor_name, r.via, r.action, r.entity, r.entity_id, r.before, r.after, r.prev_hash];
+  // rows written before reasons existed carry none, and keep the fingerprint they were given
+  if (r.reason != null) fields.push(r.reason);
+  const payload = JSON.stringify(fields);
   return crypto.createHash('sha256').update(payload).digest('hex');
+}
+
+export const MAX_REASON = 500;
+export function cleanReason(reason: unknown): string | null {
+  const r = typeof reason === 'string' ? reason.trim().slice(0, MAX_REASON) : '';
+  return r || null;
 }
 
 /** Append one row to the audit log. Call inside the same transaction as the change it records. */
@@ -40,17 +51,18 @@ export function audit(ctx: Ctx, action: string, entity: string, entityId: number
     before: before === undefined || before === null ? null : JSON.stringify(before),
     after: after === undefined || after === null ? null : JSON.stringify(after),
     prev_hash: last?.hash ?? GENESIS,
+    reason: cleanReason(ctx.reason),
   };
   run(
     ctx.db,
-    'INSERT INTO audit (at, actor_id, actor_name, via, action, entity, entity_id, before, after, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-    row.at, row.actor_id, row.actor_name, row.via, row.action, row.entity, row.entity_id, row.before, row.after, row.prev_hash, rowHash(row),
+    'INSERT INTO audit (at, actor_id, actor_name, via, action, entity, entity_id, before, after, prev_hash, hash, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    row.at, row.actor_id, row.actor_name, row.via, row.action, row.entity, row.entity_id, row.before, row.after, row.prev_hash, rowHash(row), row.reason,
   );
 }
 
 export interface AuditRow {
   id: number; at: string; actor_id: number | null; actor_name: string; via: Via; action: string; entity: string;
-  entity_id: number | null; before: string | null; after: string | null; prev_hash: string; hash: string;
+  entity_id: number | null; before: string | null; after: string | null; prev_hash: string; hash: string; reason: string | null;
 }
 
 /** Recompute the hash chain. Returns the first row id where the chain is broken, if any. */
@@ -80,4 +92,11 @@ export function listAudit(db: DB, opts: { limit?: number; offset?: number; entit
   const total = get<{ n: number }>(db, `SELECT count(*) n FROM audit ${w}`, ...params)!.n;
   const rows = all<AuditRow>(db, `SELECT * FROM audit ${w} ORDER BY id DESC LIMIT ? OFFSET ?`, ...params, Math.min(opts.limit ?? 100, 500), opts.offset ?? 0);
   return { rows, total };
+}
+
+/** The whole log, oldest first, as a table for an inspector or an archive. */
+export function auditTable(db: DB): { headers: string[]; rows: unknown[][] } {
+  const headers = ['id', 'at', 'actor_id', 'actor_name', 'via', 'action', 'entity', 'entity_id', 'reason', 'before', 'after', 'prev_hash', 'hash'];
+  const rows = all<AuditRow>(db, 'SELECT * FROM audit ORDER BY id').map((r) => headers.map((h) => (r as unknown as Record<string, unknown>)[h]));
+  return { headers, rows };
 }

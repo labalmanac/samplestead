@@ -59,7 +59,7 @@ export function ResultPage({ id }: { id: number }) {
     <Page title={d.name} sub={<span className="row"><span>{d.assay}</span>{d.run_date && <span>run {d.run_date}</span>}<span>{d.total} values</span>{d.entry_id && <a href={href.entry(d.entry_id)}>from entry {d.entry_id}</a>}</span>}
       actions={<>
         <a className="btn" href={`/api/export/results/${id}.csv`}>Export CSV</a>
-        {canDelete && <button className="danger" onClick={async () => { if (!window.confirm('Delete this result set and its values? The deletion is recorded in the history.')) return; if (await attempt(() => api.del(`/results/${id}`), 'Deleted')) go('/results'); }}>Delete</button>}
+        {canDelete && <button className="danger" onClick={async () => { const reason = window.prompt('Delete this result set and its values? Give the reason. It is recorded in the history with the deletion.')?.trim(); if (!reason) return; if (await attempt(() => api.delWithReason(`/results/${id}`, reason), 'Deleted')) go('/results'); }}>Delete</button>}
       </>}>
       <div className="col gap-lg">
         {d.notes && <div className="card">{d.notes}</div>}

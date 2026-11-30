@@ -132,12 +132,14 @@ describe('daily lab features', () => {
     who = 'rev';
     expect((await req('POST', `/entries/${e.id}/review`, {})).status).toBe(400); // not locked yet
     who = 'demo';
-    await req('POST', `/entries/${e.id}/lock`);
-    expect((await req('POST', `/entries/${e.id}/review`, {})).data.error).toMatch(/someone else/);
+    expect((await req('POST', `/entries/${e.id}/lock`, {})).status).toBe(400); // locking is a signature and needs the password
+    expect((await req('POST', `/entries/${e.id}/lock`, { password: 'samplestead-demo' })).status).toBe(200);
+    expect((await req('POST', `/entries/${e.id}/review`, { password: 'samplestead-demo' })).data.error).toMatch(/someone else/);
     who = 'rev';
     expect((await req('GET', '/today')).data.to_review.some((x: any) => x.id === e.id)).toBe(true);
-    expect((await req('POST', `/entries/${e.id}/review`, { comment: 'Looks right' })).status).toBe(200);
-    expect((await req('POST', `/entries/${e.id}/review`, {})).status).toBe(400); // once per person
+    expect((await req('POST', `/entries/${e.id}/review`, { comment: 'Looks right', password: 'not my password' })).status).toBe(403);
+    expect((await req('POST', `/entries/${e.id}/review`, { comment: 'Looks right', password: 'long enough pw' })).status).toBe(200);
+    expect((await req('POST', `/entries/${e.id}/review`, { password: 'long enough pw' })).status).toBe(400); // once per person
     const back = (await req('GET', `/entries/${e.id}`)).data;
     expect(back.reviews).toHaveLength(1);
     expect(back.reviews[0].reviewer_name).toBe('Rita Reviewer');

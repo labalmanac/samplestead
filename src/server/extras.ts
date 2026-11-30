@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Ctx, audit } from './audit.js';
 import { AppError, DB, all, bad, get, notFound, now, run, tx } from './db.js';
+import { authorizeSignature, writeSignature } from './signatures.js';
 import { Sample, createSample, freeSlots, getLocation, getSampleRow, moveSamples, updateSample } from './samples.js';
 
 /* ───────────────────────── use and thaw log ───────────────────────── */
@@ -151,16 +152,24 @@ export function deleteTemplate(ctx: Ctx, id: number): void {
 export interface EntryReview { id: number; entry_id: number; reviewer_id: number; reviewer_name: string; comment: string; created_at: string }
 export const listReviews = (db: DB, entryId: number) => all<EntryReview>(db, 'SELECT * FROM entry_review WHERE entry_id = ? ORDER BY id', entryId);
 /** A second person signs that they have read a finished entry. The author cannot review their own work. */
-export function reviewEntry(ctx: Ctx, entryId: number, comment?: string): EntryReview {
+export function reviewEntry(ctx: Ctx, entryId: number, sign: { password: unknown; comment?: string }): EntryReview {
   if (ctx.actor.id == null) throw new AppError(403, 'Only a signed-in person can review an entry');
-  return tx(ctx.db, () => {
+  const comment = sign?.comment;
+  const check = () => {
     const e = get<{ status: string; created_by: number | null }>(ctx.db, 'SELECT status, created_by FROM entry WHERE id = ?', entryId);
     if (!e) throw notFound('Entry');
     if (e.status !== 'locked') throw bad('Only a locked entry can be reviewed. Ask the author to lock it first');
     if (e.created_by === ctx.actor.id) throw bad('You wrote this entry, so someone else has to review it');
     if (get(ctx.db, 'SELECT 1 FROM entry_review WHERE entry_id = ? AND reviewer_id = ?', entryId, ctx.actor.id)) throw bad('You have already reviewed this entry');
+  };
+  // whether a review is possible at all is settled first, so the password is only asked of someone who may sign
+  check();
+  authorizeSignature(ctx, sign?.password);
+  return tx(ctx.db, () => {
+    check();
     const { id } = run(ctx.db, 'INSERT INTO entry_review (entry_id, reviewer_id, reviewer_name, comment, created_at) VALUES (?,?,?,?,?)', entryId, ctx.actor.id, ctx.actor.name, String(comment ?? '').trim().slice(0, 2000), now());
     audit(ctx, 'review', 'entry', entryId, null, { reviewer: ctx.actor.name, comment: String(comment ?? '').trim().slice(0, 200) || undefined });
+    writeSignature(ctx, entryId, 'review', comment);
     return get<EntryReview>(ctx.db, 'SELECT * FROM entry_review WHERE id = ?', id)!;
   });
 }

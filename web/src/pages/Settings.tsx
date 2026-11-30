@@ -82,6 +82,22 @@ function People() {
   );
 }
 
+function Security() {
+  const cfg = useLoad<{ session_idle_minutes: number }>(() => api.get('/settings/security'), []);
+  const [idle, setIdle] = useState('');
+  useEffect(() => { if (cfg.data) setIdle(String(cfg.data.session_idle_minutes)); }, [cfg.data]);
+  if (!cfg.data) return <Loading what={cfg} />;
+  return (
+    <div className="card col">
+      <div><h2>Sign-in</h2><p className="muted" style={{ margin: 0 }}>Sign-ins, sign-outs and refused passwords are written to the history. Eight wrong passwords in ten minutes pause sign-in for that account.</p></div>
+      <div className="form-grid">
+        <Field label="Sign out after minutes without activity" hint="0 keeps people signed in for 30 days"><input type="number" min={0} max={43200} step={1} value={idle} onChange={(e) => setIdle(e.target.value)} /></Field>
+      </div>
+      <div><button disabled={idle === String(cfg.data.session_idle_minutes)} onClick={async () => { const r = await attempt(() => api.put('/settings/security', { session_idle_minutes: Number(idle) }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
+    </div>
+  );
+}
+
 function Backups() {
   const b = useLoad<{ dir: string; backups: { file: string; size: number; at: string }[] }>(() => api.get('/backups'), []);
   return (
@@ -139,7 +155,7 @@ export function SettingsPage() {
     <Page title="Settings">
       <Tabs value={tab} onChange={setTab} options={admin ? [['model', 'Language model'], ['people', 'People'], ['data', 'Export and backup'], ['account', 'Your account']] : [['account', 'Your account']]} />
       {tab === 'model' && admin && <Model />}
-      {tab === 'people' && admin && <People />}
+      {tab === 'people' && admin && <div className="col"><People /><Security /></div>}
       {tab === 'data' && admin && <div className="col"><Backups /><Data /></div>}
       {tab === 'account' && <Account />}
     </Page>

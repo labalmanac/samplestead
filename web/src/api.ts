@@ -23,6 +23,9 @@ export const api = {
   patch: <T = any>(url: string, body?: unknown) => api.send<T>('PATCH', url, body),
   put: <T = any>(url: string, body?: unknown) => api.send<T>('PUT', url, body),
   del: <T = any>(url: string) => api.send<T>('DELETE', url),
+  /** A delete that carries the reason for it. The reason is stored with the entry in the history. */
+  delWithReason: <T = any>(url: string, reason: string): Promise<T> =>
+    fetch(`/api${url}`, { method: 'DELETE', credentials: 'same-origin', headers: { ...HEAD, 'content-type': 'application/json', 'x-change-reason': encodeURIComponent(reason) }, body: '{}' }).then(parse),
   upload: <T = any>(url: string, file: File): Promise<T> => {
     const form = new FormData();
     form.append('file', file);

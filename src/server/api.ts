@@ -13,18 +13,19 @@ import { DEMO_ANSWERS } from './agent/demo-answers.js';
 import { replayClient } from './agent/replay.js';
 import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LLM, LlmClient, LlmConfig, LlmError, OLLAMA_BASE_URL, isLocalUrl, loadLlmConfig, makeClient } from './agent/llm.js';
 import { confirmProposal, getProposal, listProposals, rejectProposal } from './agent/proposals.js';
-import { Ctx, audit, history, listAudit, verifyAudit } from './audit.js';
-import { User, createUser, getSetting, listUsers, login, logout, setSetting, updateUser, userCount, userFromToken } from './auth.js';
+import { Ctx, audit, auditTable, cleanReason, history, listAudit, verifyAudit } from './audit.js';
+import { User, confirmPassword, createUser, getSetting, listUsers, loadSecurity, login, logout, saveSecurity, setSetting, updateUser, userCount, userFromToken } from './auth.js';
 import { createDashboard, deleteDashboard, getDashboard, listDashboards, pinView, renameDashboard, reorderViews, unpinView, updatePin } from './dashboards.js';
 import { AppError, DB, all, bad, get, notFound } from './db.js';
 import { deleteTemplate, listBackups, listEvents, listOrders, listReviews, listTemplates, makeBackup, placeSamples, receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus, today } from './extras.js';
 import { exportEln, exportJson, samplesTable } from './exporters.js';
 import { applyResultImport, applySampleImport, buildResultRows, planSampleImport, suggestResultMapping } from './importers.js';
-import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry } from './notebook.js';
+import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry, verifyAttachments } from './notebook.js';
 import { QueryRunner } from './queryrunner.js';
 import { createResultSet, deleteResultSet, getResultSet, listResultSets } from './results.js';
 import { aliquot, boxContents, createLocation, createSample, createType, findSampleByCode, freeSlots, lineage, listLocations, listSamples, listTypes, moveSamples, sampleDetail, updateLocation, updateSample, updateType } from './samples.js';
 import { search } from './search.js';
+import { listSignatures, verifySignatures } from './signatures.js';
 import { seedDemo, seedStarterTypes } from './seed.js';
 import { Table, detectPlateGrid, parseDelimited, readTabular, readXlsx, toCsv, toTable, writeXlsx } from './tabular.js';
 import { VERSION } from './version.js';
@@ -158,7 +159,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const user = userFromToken(db, getCookie(c, COOKIE));
     if (!user) throw new AppError(401, 'Please sign in');
     c.set('user', user);
-    c.set('ctx', { db, actor: { id: user.id, name: user.display_name, role: user.role }, via: 'user', dataDir });
+    // a reason for the change, when the person gave one, travels in a header and is stored with the audit row
+    let reason: string | null = null;
+    try { reason = cleanReason(decodeURIComponent(c.req.header('x-change-reason') ?? '')); } catch { /* not valid percent-encoding */ }
+    c.set('ctx', { db, actor: { id: user.id, name: user.display_name, role: user.role }, via: 'user', dataDir, ...(reason ? { reason } : {}) });
     await next();
   });
   const admin = (c: Context<Env>) => { if (c.get('user').role !== 'admin') throw new AppError(403, 'Only an admin can do this'); };
@@ -177,7 +181,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     if (id === me.id && b.password !== undefined) {
       // changing your own password needs the current one
-      try { login(db, me.username, String(b.current_password ?? '')); } catch { throw bad('The current password is not correct'); }
+      try { confirmPassword(db, me.id, b.current_password, 'password change'); } catch (e) { if (e instanceof AppError && e.status === 429) throw e; throw bad('The current password is not correct'); }
     }
     const { current_password: _cp, ...patch } = b;
     const u = updateUser(c.get('ctx'), id, patch);
@@ -260,8 +264,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
   /* notebook */
   api.get('/entries', (c) => c.json(listEntries(db, { q: c.req.query('q'), sample_id: c.req.query('sample_id') ? num(c.req.query('sample_id')) : undefined, limit: Number(c.req.query('limit')) || 100, offset: Number(c.req.query('offset')) || 0 })));
   api.post('/entries', async (c) => c.json(createEntry(c.get('ctx'), await body(c))));
-  api.get('/entries/:id', (c) => { const id = num(c.req.param('id')); return c.json({ ...getEntry(db, id), reviews: listReviews(db, id) }); });
-  api.post('/entries/:id/review', async (c) => c.json(reviewEntry(c.get('ctx'), num(c.req.param('id')), String((await body(c)).comment ?? ''))));
+  api.get('/entries/:id', (c) => { const id = num(c.req.param('id')); return c.json({ ...getEntry(db, id), reviews: listReviews(db, id), signatures: listSignatures(db, id) }); });
+  api.post('/entries/:id/review', async (c) => { const b = await body<{ password?: string; comment?: string }>(c); return c.json(reviewEntry(c.get('ctx'), num(c.req.param('id')), { password: b.password, comment: String(b.comment ?? '') })); });
   api.get('/templates', (c) => c.json(listTemplates(db)));
   api.post('/templates', async (c) => c.json(saveTemplate(c.get('ctx'), await body(c))));
   api.delete('/templates/:id', (c) => { deleteTemplate(c.get('ctx'), num(c.req.param('id'))); return c.json({ ok: true }); });
@@ -273,7 +277,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
   api.patch('/orders/:id', async (c) => c.json(setOrderStatus(c.get('ctx'), num(c.req.param('id')), String((await body(c)).status ?? '') as 'ordered')));
   api.post('/orders/:id/receive', async (c) => c.json(receiveOrder(c.get('ctx'), num(c.req.param('id')), await body(c))));
   api.patch('/entries/:id', async (c) => c.json(updateEntry(c.get('ctx'), num(c.req.param('id')), await body(c))));
-  api.post('/entries/:id/lock', (c) => c.json(lockEntry(c.get('ctx'), num(c.req.param('id')))));
+  api.post('/entries/:id/lock', async (c) => {
+    const id = num(c.req.param('id'));
+    const b = await body<{ password?: string; comment?: string }>(c);
+    return c.json({ ...lockEntry(c.get('ctx'), id, { password: b.password, comment: b.comment }), reviews: listReviews(db, id), signatures: listSignatures(db, id) });
+  });
 
   /* attachments */
   const readFile = async (c: Context): Promise<{ filename: string; mime: string; bytes: Buffer }> => {
@@ -315,6 +323,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const rs = get<{ created_by: number | null }>(db, 'SELECT created_by FROM result_set WHERE id = ?', id);
     if (!rs) throw notFound('Result set');
     if (c.get('user').role !== 'admin' && rs.created_by !== c.get('user').id) throw new AppError(403, 'Only the person who imported it or an admin can delete a result set');
+    if (!c.get('ctx').reason) throw bad('Give a reason for deleting this result set. It is kept in the history');
     deleteResultSet(c.get('ctx'), id);
     return c.json({ ok: true });
   });
@@ -416,7 +425,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   /* audit and search */
   api.get('/audit', (c) => c.json(listAudit(db, { limit: Number(c.req.query('limit')) || 100, offset: Number(c.req.query('offset')) || 0, entity: c.req.query('entity') || undefined, via: c.req.query('via') || undefined })));
-  api.get('/audit/verify', (c) => c.json(verifyAudit(db)));
+  api.get('/audit/verify', (c) => c.json({ ...verifyAudit(db), signatures: verifySignatures(db), attachments: verifyAttachments(db, dataDir) }));
+  api.get('/export/audit.csv', (c) => {
+    admin(c);
+    const t = auditTable(db);
+    audit(c.get('ctx'), 'export', 'audit', null, null, { rows: t.rows.length });
+    return download(`\uFEFF${toCsv(t.headers, t.rows)}`, `samplestead-audit-${stamp()}.csv`, 'text/csv; charset=utf-8');
+  });
   api.get('/search', (c) => {
     const hits = search(db, c.req.query('q') ?? '', 30).map((h) => ({ ...h, code: h.kind === 'sample' ? get<{ code: string }>(db, 'SELECT code FROM sample WHERE id = ?', h.ref_id)?.code : undefined }));
     return c.json(hits);
@@ -513,6 +528,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     audit(c.get('ctx'), 'update', 'settings', null, { provider: prev.provider, model: prev.model, base_url: prev.base_url }, { provider: next.provider, model: next.model, base_url: next.base_url, api_key_set: !!next.api_key });
     return c.json(maskedLlm());
   });
+  api.get('/settings/security', (c) => { admin(c); return c.json(loadSecurity(db)); });
+  api.put('/settings/security', async (c) => { admin(c); return c.json(saveSecurity(c.get('ctx'), await body(c))); });
   api.post('/settings/llm/test', async (c) => {
     admin(c);
     const { client } = llm();

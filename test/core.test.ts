@@ -98,7 +98,7 @@ describe('notebook, protocols, results, attachments', () => {
     const e = createEntry(lab.ctx, { title: 'Day 2', body_md: 'draft' });
     updateEntry(lab.ctx, e.id, { body_md: 'final text' });
     addAttachment(lab.ctx, 'entry', e.id, '../../evil name.txt', 'text/plain', Buffer.from('hello'));
-    lockEntry(lab.ctx, e.id);
+    lockEntry(lab.ctx, e.id, { password: 'correct horse' });
     expect(() => updateEntry(lab.ctx, e.id, { body_md: 'tamper' })).toThrow(/locked/);
     expect(() => addAttachment(lab.ctx, 'entry', e.id, 'late.txt', 'text/plain', Buffer.from('x'))).toThrow(/locked/);
     const a = getEntry(lab.db, e.id).attachments[0];

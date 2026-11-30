@@ -12,7 +12,9 @@ import { exportEln, exportJson } from './exporters.js';
 import { backupIfDue, makeBackup } from './extras.js';
 import { DEMO_ANSWERS } from './agent/demo-answers.js';
 import { loadRecordings, recordingClient, replayClient } from './agent/replay.js';
+import { verifyAttachments } from './notebook.js';
 import { QueryRunner } from './queryrunner.js';
+import { verifySignatures } from './signatures.js';
 import { DEMO_PASSWORD, DEMO_USER, seedDemo } from './seed.js';
 import { VERSION } from './version.js';
 
@@ -26,7 +28,7 @@ Commands
   mcp              Start the MCP server on stdio, for desktop assistants, coding agents and other MCP clients
   export           Write a full export next to the data (--format json | eln)
   backup           Write a copy of the database into <data>/backups now (the server also does this once a day)
-  verify           Check the audit log has not been altered
+  verify           Check that the audit log, the signed records and the attached files have not been altered
   reset-password   Set a new password for a user (--user NAME --password NEW)
 
 Options
@@ -148,8 +150,12 @@ async function main(): Promise<void> {
       const { db } = openLab(dataDir);
       const r = verifyAudit(db);
       console.log(r.ok ? `The audit log is intact (${r.count} entries).` : `The audit log has been altered at entry ${r.brokenAt}.`);
+      const sig = verifySignatures(db);
+      console.log(sig.ok ? `Every signed record matches its signature (${sig.count} signatures).` : `Signed records have changed since they were signed. Signatures: ${sig.mismatched.join(', ')}.`);
+      const files = verifyAttachments(db, dataDir);
+      console.log(files.ok ? `Every attached file matches its fingerprint (${files.count} attachments).` : `Attached files are missing or have changed. Missing: ${files.missing.join(', ') || 'none'}. Changed: ${files.altered.join(', ') || 'none'}.`);
       db.close();
-      process.exitCode = r.ok ? 0 : 1;
+      process.exitCode = r.ok && sig.ok && files.ok ? 0 : 1;
       return;
     }
     case 'reset-password': {

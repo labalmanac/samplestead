@@ -71,13 +71,24 @@ export function updateUser(ctx: Ctx, id: number, patch: { display_name?: string;
   });
 }
 
-// A small in-memory limiter: 8 failed sign-ins per username per 10 minutes.
+// A small in-memory limiter: 8 failed password checks per username per 10 minutes.
+const MAX_FAILURES = 8;
 const failures = new Map<string, number[]>();
 function throttled(key: string): boolean {
   const cutoff = Date.now() - 10 * 60_000;
   const list = (failures.get(key) ?? []).filter((t) => t > cutoff);
   failures.set(key, list);
-  return list.length >= 8;
+  return list.length >= MAX_FAILURES;
+}
+/** Count a failed check. True when this failure is the one that starts the pause. */
+function recordFailure(key: string): boolean {
+  const list = [...(failures.get(key) ?? []), Date.now()];
+  failures.set(key, list);
+  return list.length === MAX_FAILURES;
+}
+/** Sign-ins, sign-outs and refused passwords go into the audit log like any other event. */
+function auditSession(db: DB, actor: { id: number | null; name: string }, action: string, detail?: Record<string, unknown>): void {
+  tx(db, () => audit({ db, actor, via: 'user', dataDir: '' }, action, 'session', actor.id, null, detail ?? null));
 }
 
 export function login(db: DB, username: string, password: string): { token: string; user: User } {
@@ -87,25 +98,84 @@ export function login(db: DB, username: string, password: string): { token: stri
   // run the hash even for unknown users so timing does not reveal which usernames exist
   const ok = checkPassword(password, row?.pw_hash ?? 'scrypt$00$00') && !!row && row.active === 1;
   if (!ok || !row) {
-    failures.set(key, [...(failures.get(key) ?? []), Date.now()]);
+    const paused = recordFailure(key);
+    // what was typed for an unknown account is not kept: people sometimes type a password into the name field
+    const who = row ? { id: row.id, name: row.display_name } : { id: null, name: 'unknown account' };
+    auditSession(db, who, 'sign_in_failed', { why: !row ? 'unknown account' : row.active !== 1 ? 'inactive account' : 'wrong password', ...(paused ? { paused_minutes: 10 } : {}) });
     throw new AppError(401, 'Wrong username or password');
   }
   failures.delete(key);
   const token = crypto.randomBytes(32).toString('base64url');
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
   run(db, 'DELETE FROM auth_session WHERE expires_at < ?', now());
-  run(db, 'INSERT INTO auth_session (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)', tokenHash(token), row.id, now(), expires);
+  run(db, 'INSERT INTO auth_session (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?)', tokenHash(token), row.id, now(), expires, now());
+  auditSession(db, { id: row.id, name: row.display_name }, 'sign_in');
   return { token, user: getUser(db, row.id) };
 }
 export function logout(db: DB, token: string): void {
+  const u = get<{ id: number; display_name: string }>(db, 'SELECT u.id, u.display_name FROM auth_session s JOIN auth_user u ON u.id = s.user_id WHERE s.token_hash = ?', tokenHash(token));
   run(db, 'DELETE FROM auth_session WHERE token_hash = ?', tokenHash(token));
+  if (u) auditSession(db, { id: u.id, name: u.display_name }, 'sign_out');
 }
+
+/**
+ * Ask a signed-in person for their password again, without starting a session.
+ * Used where the password is the second half of an act: signing a record, or changing the password itself.
+ * Call it outside a transaction, so that a refusal stays in the audit log.
+ */
+export function confirmPassword(db: DB, userId: number | null, password: unknown, purpose: string): void {
+  const row = userId == null ? undefined : get<User & { pw_hash: string }>(db, 'SELECT * FROM auth_user WHERE id = ?', userId);
+  if (!row || row.active !== 1) throw new AppError(403, 'Only a signed-in person can do this');
+  const key = row.username.toLowerCase();
+  if (throttled(key)) throw new AppError(429, 'Too many wrong passwords. Try again in a few minutes');
+  if (typeof password !== 'string' || !password) throw bad('Enter your password');
+  if (!checkPassword(password, row.pw_hash)) {
+    const paused = recordFailure(key);
+    auditSession(db, { id: row.id, name: row.display_name }, 'password_refused', { purpose, ...(paused ? { paused_minutes: 10 } : {}) });
+    throw new AppError(403, 'The password is not correct');
+  }
+  failures.delete(key);
+}
+
+/* security settings an admin can change */
+export interface SecuritySettings { session_idle_minutes: number }
+export const MAX_IDLE_MINUTES = 30 * 24 * 60;
+export function loadSecurity(db: DB): SecuritySettings {
+  const s = getSetting<Partial<SecuritySettings>>(db, 'security', {});
+  const idle = Number(s.session_idle_minutes);
+  return { session_idle_minutes: Number.isInteger(idle) && idle > 0 ? Math.min(idle, MAX_IDLE_MINUTES) : 0 };
+}
+export function saveSecurity(ctx: Ctx, input: Partial<SecuritySettings>): SecuritySettings {
+  const idle = Number(input.session_idle_minutes ?? 0);
+  if (!Number.isInteger(idle) || idle < 0 || idle > MAX_IDLE_MINUTES) throw bad(`The idle time must be a whole number of minutes between 0 and ${MAX_IDLE_MINUTES}`);
+  return tx(ctx.db, () => {
+    const before = loadSecurity(ctx.db);
+    setSetting(ctx.db, 'security', { session_idle_minutes: idle });
+    const after = loadSecurity(ctx.db);
+    audit(ctx, 'update', 'settings', null, { security: before }, { security: after });
+    return after;
+  });
+}
+
 export function userFromToken(db: DB, token: string | undefined): User | null {
   if (!token) return null;
-  const u = get<User>(db, `
-    SELECT u.id, u.username, u.display_name, u.role, u.active, u.created_at FROM auth_session s JOIN auth_user u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, tokenHash(token), now());
-  return u ?? null;
+  const hash = tokenHash(token);
+  const r = get<User & { last_seen_at: string | null; session_created_at: string }>(db, `
+    SELECT u.id, u.username, u.display_name, u.role, u.active, u.created_at, s.last_seen_at, s.created_at session_created_at
+    FROM auth_session s JOIN auth_user u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, hash, now());
+  if (!r) return null;
+  const { last_seen_at, session_created_at, ...user } = r;
+  const seen = Date.parse(last_seen_at ?? session_created_at);
+  const idle = loadSecurity(db).session_idle_minutes;
+  if (idle > 0 && Date.now() - seen > idle * 60_000) {
+    run(db, 'DELETE FROM auth_session WHERE token_hash = ?', hash);
+    auditSession(db, { id: user.id, name: user.display_name }, 'session_timed_out', { idle_minutes: idle });
+    return null;
+  }
+  // one write a minute is enough to measure idle time
+  if (Date.now() - seen > 60_000) run(db, 'UPDATE auth_session SET last_seen_at = ? WHERE token_hash = ?', now(), hash);
+  return user;
 }
 
 /* settings live in app_setting, which the agent can never read */

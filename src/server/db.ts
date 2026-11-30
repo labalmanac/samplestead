@@ -21,6 +21,9 @@ export type DB = DatabaseSyncType;
  *   The SQL guard rejects any agent query that mentions those prefixes.
  * - `audit` is append-only: triggers abort UPDATE and DELETE, and each row
  *   carries the hash of the previous row (tamper-evident, not tamper-proof).
+ * - Finished records are held by triggers as well as by the application code:
+ *   a locked entry, its sample links and files, protocol versions, reviews,
+ *   signatures, attachments and result values cannot be changed in place.
  */
 const MIGRATIONS: string[] = [
   `
@@ -282,6 +285,43 @@ const MIGRATIONS: string[] = [
     UNIQUE (entry_id, reviewer_id)
   );
   `,
+  /* 3: electronic signatures, reasons for change, session idle time, and write protection of finished records */
+  `
+  ALTER TABLE audit ADD COLUMN reason TEXT;
+  ALTER TABLE auth_session ADD COLUMN last_seen_at TEXT;
+
+  CREATE TABLE signature (
+    id INTEGER PRIMARY KEY,
+    entity TEXT NOT NULL CHECK (entity IN ('entry')),
+    entity_id INTEGER NOT NULL,
+    signer_id INTEGER NOT NULL REFERENCES auth_user(id),
+    signer_name TEXT NOT NULL,
+    meaning TEXT NOT NULL CHECK (meaning IN ('authorship','responsibility','review','approval')),
+    comment TEXT NOT NULL DEFAULT '',
+    record_hash TEXT NOT NULL,
+    signed_at TEXT NOT NULL,
+    UNIQUE (entity, entity_id, signer_id, meaning)
+  );
+  CREATE INDEX signature_entity ON signature(entity, entity_id);
+  CREATE TRIGGER signature_no_update BEFORE UPDATE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be changed'); END;
+  CREATE TRIGGER signature_no_delete BEFORE DELETE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be removed'); END;
+
+  CREATE TRIGGER entry_locked_no_update BEFORE UPDATE ON entry WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  CREATE TRIGGER entry_locked_no_delete BEFORE DELETE ON entry WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be removed'); END;
+  CREATE TRIGGER entry_sample_locked_no_insert BEFORE INSERT ON entry_sample WHEN (SELECT status FROM entry WHERE id = NEW.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  CREATE TRIGGER entry_sample_locked_no_update BEFORE UPDATE ON entry_sample WHEN (SELECT status FROM entry WHERE id = OLD.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  CREATE TRIGGER entry_sample_locked_no_delete BEFORE DELETE ON entry_sample WHEN (SELECT status FROM entry WHERE id = OLD.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+
+  CREATE TRIGGER attachment_no_update BEFORE UPDATE ON attachment BEGIN SELECT RAISE(ABORT, 'an attachment cannot be changed'); END;
+  CREATE TRIGGER attachment_no_delete BEFORE DELETE ON attachment BEGIN SELECT RAISE(ABORT, 'an attachment cannot be removed'); END;
+  CREATE TRIGGER attachment_locked_no_insert BEFORE INSERT ON attachment WHEN NEW.owner_kind = 'entry' AND (SELECT status FROM entry WHERE id = NEW.owner_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+
+  CREATE TRIGGER protocol_version_no_update BEFORE UPDATE ON protocol_version BEGIN SELECT RAISE(ABORT, 'a protocol version cannot be changed'); END;
+  CREATE TRIGGER protocol_version_no_delete BEFORE DELETE ON protocol_version BEGIN SELECT RAISE(ABORT, 'a protocol version cannot be removed'); END;
+  CREATE TRIGGER entry_review_no_update BEFORE UPDATE ON entry_review BEGIN SELECT RAISE(ABORT, 'a review cannot be changed'); END;
+  CREATE TRIGGER entry_review_no_delete BEFORE DELETE ON entry_review BEGIN SELECT RAISE(ABORT, 'a review cannot be removed'); END;
+  CREATE TRIGGER result_no_update BEFORE UPDATE ON result BEGIN SELECT RAISE(ABORT, 'a result value cannot be changed'); END;
+  `,
 ];
 
 export function openDb(file: string): DB {
@@ -292,9 +332,11 @@ export function openDb(file: string): DB {
   return db;
 }
 
-export function migrate(db: DB): void {
+export const SCHEMA_VERSION = MIGRATIONS.length;
+/** Bring the schema up to date. Tests pass `upTo` to build a database as an earlier release left it. */
+export function migrate(db: DB, upTo = MIGRATIONS.length): void {
   const cur = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  for (let v = cur; v < MIGRATIONS.length; v++) {
+  for (let v = cur; v < Math.min(upTo, MIGRATIONS.length); v++) {
     db.exec('BEGIN');
     try {
       db.exec(MIGRATIONS[v]);
