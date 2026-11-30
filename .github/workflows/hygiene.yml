@@ -1,0 +1,21 @@
+name: Hygiene
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # edited: a change to the title or description is checked again
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # authors, commit messages, pull request text and top-level files
+      - run: node .github/scripts/check-commits.mjs
