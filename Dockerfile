@@ -1,12 +1,12 @@
 # Build the server and the web app, then run them from a small image.
-FROM node:22-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim
+FROM node:26-slim
 ENV NODE_ENV=production SAMPLESTEAD_DATA=/data HOST=0.0.0.0 PORT=4173 NODE_NO_WARNINGS=1
 WORKDIR /app
 COPY --from=build /app/package.json ./
