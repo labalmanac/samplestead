@@ -1,0 +1,30 @@
+# Changelog
+
+Changes that matter to someone running samplestead. Dates are release dates.
+
+## 0.3.0 (2026-11-30)
+
+Controls and documents for labs that work under data integrity rules. Nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
+
+### Changed, and worth knowing before you upgrade
+
+- **Locking an entry and reviewing it now ask for your password.** Both are electronic signatures. Scripts that call `POST /api/entries/:id/lock` or `/review` must send `{ "password": "..." }`.
+- **Deleting a result set now needs a reason**, sent in the `X-Change-Reason` header. The web app asks for it.
+- **The database is upgraded to schema version 3 on first start.** Take a backup first. The upgrade adds tables and triggers and changes no existing record. A database opened by 0.3.0 cannot be opened by 0.2.0 again.
+- Sign-ins, sign-outs and failed sign-in attempts now appear in the History page, under the record kind "session".
+
+### Added
+
+- Electronic signatures on notebook entries: password re-entry, printed name, date and time, meaning, and a fingerprint of the entry as signed. Shown and printed with the entry, and included in the JSON export.
+- Write protection in the database for locked entries and their links and files, protocol versions, attachments, reviews, signatures and result values.
+- A reason for change, stored with the audit entry and covered by its hash.
+- The audit trail as a CSV download for admins.
+- An idle time after which people are signed out (Settings, People, Sign-in). Off by default.
+- `samplestead verify`, and "Verify the log" on the History page, now also compare every signed entry with its signature and re-hash every attached file.
+- `docs/compliance`: a gap assessment against 21 CFR Part 11 and ALCOA+, and mapping tables for Part 11 and ISO/IEC 17025.
+- `docs/validation`: requirements, a requirements-to-tests traceability matrix, and IQ, OQ and PQ templates.
+- `SECURITY.md`, `CITATION.cff`, `CONTRIBUTING.md`, Dependabot, an OpenSSF Scorecard workflow, test coverage in CI, and a CycloneDX bill of materials (`npm run sbom`).
+
+## 0.2.0
+
+A sample-first lab notebook and sample tracker with a data assistant, a demo lab, the brand guide and demo mode for the Ask page.
