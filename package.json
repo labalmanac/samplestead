@@ -1,6 +1,6 @@
 {
   "name": "samplestead",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views.",
   "license": "MIT",
   "type": "module",

@@ -9,12 +9,12 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { DB, SCHEMA_VERSION, migrate, openDb } from '../src/server/db.js';
 import { reviewEntry } from '../src/server/extras.js';
-import { addAttachment, addProtocolVersion, createEntry, createProtocol, lockEntry, updateEntry, verifyAttachments } from '../src/server/notebook.js';
+import { addAttachment, addProtocolVersion, approveProtocolVersion, createEntry, createProtocol, getProtocol, listProtocols, lockEntry, updateEntry, verifyAttachments } from '../src/server/notebook.js';
 import { QueryRunner } from '../src/server/queryrunner.js';
 import { createResultSet } from '../src/server/results.js';
 import { createSample, createType, updateSample } from '../src/server/samples.js';
 import { guardSql } from '../src/server/sqlguard.js';
-import { entryHash, listSignatures, verifySignatures } from '../src/server/signatures.js';
+import { entryHash, listSignatures, recordHash, signAttachment, signaturesOf, verifySignatures } from '../src/server/signatures.js';
 import { Ctx } from '../src/server/audit.js';
 import { makeLab } from './helpers.js';
 
@@ -148,6 +148,69 @@ describe('electronic signatures', () => {
   });
 });
 
+describe('signed documents', () => {
+  it('URS-ES-07 lets an admin, and only an admin, approve a protocol version by signing it', () => {
+    const p = createProtocol(bob, { name: 'Staining', body_md: 'v1 steps' });
+    const v1 = p.versions[0]!.id;
+    expect(listProtocols(lab.db).find((x) => x.id === p.id)).toMatchObject({ latest_approved: 0, approved_version_id: null });
+    expect(() => approveProtocolVersion(bob, v1, { password: BOB_PW })).toThrow(/Only an admin/);
+    expect(() => approveProtocolVersion(lab.ctx, v1, { password: 'wrong' })).toThrow(/password is not correct/);
+    expect(() => approveProtocolVersion({ ...lab.ctx, via: 'agent' }, v1, { password: PW })).toThrow(/Only a signed-in person/);
+    expect(signaturesOf(lab.db, 'protocol_version', v1)).toHaveLength(0);
+    const after = approveProtocolVersion(lab.ctx, v1, { password: PW, comment: 'Fit for use' });
+    expect(after.versions[0]!.approvals[0]).toMatchObject({ signer_name: 'Ada Admin', meaning: 'approval', comment: 'Fit for use', record_hash: recordHash(lab.db, 'protocol_version', v1) });
+    expect(() => approveProtocolVersion(lab.ctx, v1, { password: PW })).toThrow(/already approved/);
+    // an approval covers one version: a new version starts without one, and the approved one stays on offer
+    addProtocolVersion(bob, p.id, { body_md: 'v2 steps' });
+    expect(getProtocol(lab.db, p.id).versions.map((v) => v.approvals.length)).toEqual([0, 1]);
+    expect(listProtocols(lab.db).find((x) => x.id === p.id)).toMatchObject({ latest_version: 2, latest_approved: 0, approved_version_id: v1, approved_version: 1 });
+    expect(rows(lab.db, `SELECT actor_name, after FROM audit WHERE action = 'approve' AND entity = 'protocol' AND entity_id = ?`, p.id)).toHaveLength(1);
+    expect(verifySignatures(lab.db).ok).toBe(true);
+  });
+
+  it('URS-ES-08 signs an attached file with a meaning, bound to the content of that file', () => {
+    const e = createEntry(lab.ctx, { title: 'Report holder' });
+    const a = addAttachment(lab.ctx, 'entry', e.id, 'report.pdf', 'application/pdf', Buffer.from('%PDF report'));
+    expect(() => signAttachment(bob, a.id, { password: 'wrong', meaning: 'review' })).toThrow(/password is not correct/);
+    expect(() => signAttachment(bob, a.id, { password: BOB_PW, meaning: 'responsibility' })).toThrow(/author, its reviewer or its approver/);
+    expect(() => signAttachment(bob, 99999, { password: BOB_PW })).toThrow(/not found/);
+    expect(() => signAttachment({ ...bob, via: 'mcp' }, a.id, { password: BOB_PW })).toThrow(/Only a signed-in person/);
+    signAttachment(lab.ctx, a.id, { password: PW, meaning: 'authorship' });
+    const g = signAttachment(bob, a.id, { password: BOB_PW, meaning: 'approval', comment: 'Released' });
+    expect(g).toMatchObject({ entity: 'attachment', entity_id: a.id, meaning: 'approval', comment: 'Released', signer_id: bob.actor.id });
+    expect(() => signAttachment(bob, a.id, { password: BOB_PW, meaning: 'approval' })).toThrow(/already signed/);
+    expect(signaturesOf(lab.db, 'attachment', a.id).map((x) => x.meaning)).toEqual(['authorship', 'approval']);
+    // the same bytes attached again are a different record and carry no signature
+    const again = addAttachment(lab.ctx, 'entry', e.id, 'report.pdf', 'application/pdf', Buffer.from('%PDF report'));
+    expect(signaturesOf(lab.db, 'attachment', again.id)).toHaveLength(0);
+    expect(recordHash(lab.db, 'attachment', again.id)).not.toBe(g.record_hash);
+    expect(() => lab.db.exec(`UPDATE signature SET comment = 'x' WHERE id = ${g.id}`)).toThrow(/cannot be changed/);
+    expect(rows(lab.db, `SELECT count(*) n FROM audit WHERE action = 'sign' AND entity = 'attachment' AND entity_id = ?`, a.id)[0]!.n).toBe(2);
+    expect(verifySignatures(lab.db).ok).toBe(true);
+  });
+
+  it('URS-ES-09 can hold entries to approved protocol versions', () => {
+    const p = createProtocol(bob, { name: 'Extraction', body_md: 'v1' });
+    const v1 = p.versions[0]!.id;
+    // off by default: an unapproved version can be followed
+    const early = createEntry(bob, { title: 'Before the rule', protocol_version_id: v1 });
+    saveSecurity(lab.ctx, { require_approved_protocols: true });
+    try {
+      expect(() => createEntry(bob, { title: 'Refused', protocol_version_id: v1 })).toThrow(/has not been approved/);
+      const plain = createEntry(bob, { title: 'No protocol yet' });
+      expect(() => updateEntry(bob, plain.id, { protocol_version_id: v1 })).toThrow(/has not been approved/);
+      // an entry that already follows the version can still be written, but not finished
+      expect(updateEntry(bob, early.id, { body_md: 'more notes', protocol_version_id: v1 }).body_md).toBe('more notes');
+      expect(() => lockEntry(bob, early.id, { password: BOB_PW })).toThrow(/has not been approved/);
+      approveProtocolVersion(lab.ctx, v1, { password: PW });
+      expect(updateEntry(bob, plain.id, { protocol_version_id: v1 }).protocol_version_id).toBe(v1);
+      expect(lockEntry(bob, early.id, { password: BOB_PW }).status).toBe('locked');
+      expect(() => saveSecurity(lab.ctx, { require_approved_protocols: 'yes' as never })).toThrow(/on or off/);
+    } finally { saveSecurity(lab.ctx, { require_approved_protocols: false }); }
+    expect(JSON.parse(rows(lab.db, `SELECT after FROM audit WHERE entity = 'settings' ORDER BY id DESC LIMIT 1`)[0]!.after).security.require_approved_protocols).toBe(false);
+  });
+});
+
 describe('record integrity', () => {
   let locked = 0;
   it('URS-RI-01 refuses any edit of a locked entry through the application', () => {
@@ -274,7 +337,7 @@ describe('access control', () => {
     expect(rows(lab.db, 'SELECT count(*) n FROM auth_session WHERE user_id = ?', f.id)[0]!.n).toBe(0);
     expect(rows(lab.db, `SELECT actor_name FROM audit WHERE action = 'session_timed_out' ORDER BY id DESC LIMIT 1`)[0]!.actor_name).toBe('Finn');
     saveSecurity(lab.ctx, { session_idle_minutes: 0 });
-    expect(JSON.parse(rows(lab.db, `SELECT after FROM audit WHERE entity = 'settings' ORDER BY id DESC LIMIT 1`)[0]!.after)).toEqual({ security: { session_idle_minutes: 0 } });
+    expect(JSON.parse(rows(lab.db, `SELECT after FROM audit WHERE entity = 'settings' ORDER BY id DESC LIMIT 1`)[0]!.after)).toMatchObject({ security: { session_idle_minutes: 0 } });
   });
 
   it('URS-AC-07 ends every session of an account when its password changes', () => {
@@ -315,6 +378,24 @@ describe('upgrading', () => {
     expect(verifyAudit(db)).toMatchObject({ ok: true, count: 3 });
     expect(() => db.exec(`UPDATE entry SET body_md = 'tamper' WHERE id = 1`)).toThrow(/locked entry cannot be changed/);
     expect(verifySignatures(db)).toMatchObject({ ok: true, count: 0 });
+    db.close();
+  });
+
+  it('URS-RI-09 keeps every signature, and its protection, when the signature table is rebuilt in an upgrade', () => {
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+    const db = new DatabaseSync(':memory:');
+    migrate(db, 3);
+    db.exec(`INSERT INTO auth_user (username, display_name, role, pw_hash, created_at) VALUES ('old', 'Old Hand', 'admin', 'x', 'x');
+      INSERT INTO entry (title, entry_date, body_md, created_at, updated_at) VALUES ('Signed in 0.3.0', '2026-11-30', 'text', 'x', 'x')`);
+    const hash = entryHash(db, 1);
+    db.prepare(`INSERT INTO signature (entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at) VALUES ('entry', 1, 1, 'Old Hand', 'authorship', 'kept', ?, '2026-11-30T10:00:00.000Z')`).run(hash);
+    expect(() => db.exec(`INSERT INTO signature (entity, entity_id, signer_id, signer_name, meaning, record_hash, signed_at) VALUES ('attachment', 1, 1, 'x', 'review', 'x', 'x')`)).toThrow(/CHECK/);
+    migrate(db);
+    expect(db.prepare('SELECT * FROM signature').all()).toEqual([{ id: 1, entity: 'entry', entity_id: 1, signer_id: 1, signer_name: 'Old Hand', meaning: 'authorship', comment: 'kept', record_hash: hash, signed_at: '2026-11-30T10:00:00.000Z' }]);
+    expect(verifySignatures(db)).toMatchObject({ ok: true, count: 1 });
+    expect(() => db.exec(`UPDATE signature SET signer_name = 'x'`)).toThrow(/cannot be changed/);
+    expect(() => db.exec('DELETE FROM signature')).toThrow(/cannot be removed/);
+    expect(() => db.exec(`INSERT INTO signature (entity, entity_id, signer_id, signer_name, meaning, record_hash, signed_at) VALUES ('sample', 1, 1, 'x', 'review', 'x', 'x')`)).toThrow(/CHECK/);
     db.close();
   });
 });
@@ -400,6 +481,30 @@ describe('controls at the API', () => {
     expect(back.signatures.map((s: any) => [s.signer_name, s.meaning, s.comment])).toEqual([['Ada Admin', 'authorship', 'Final'], ['Mel Member', 'review', 'Agreed']]);
     expect((await req('PATCH', `/entries/${e.id}`, { body_md: 'edit after signing' })).status).toBe(400);
     who = 'ada';
+  });
+
+  it('URS-ES-10 takes approvals and file signatures at the web API only with the right role and password, and shows them', async () => {
+    const p = (await req('POST', '/protocols', { name: 'API protocol', body_md: 'steps' })).data;
+    const v = p.versions[0].id;
+    who = 'mel';
+    expect((await req('POST', `/protocols/versions/${v}/approve`, { password: 'a new password' })).status).toBe(403);
+    who = 'ada';
+    expect((await req('POST', `/protocols/versions/${v}/approve`, {})).status).toBe(400);
+    const approved = await req('POST', `/protocols/versions/${v}/approve`, { password: PW, comment: 'OK' });
+    expect(approved.status).toBe(200);
+    expect(approved.data.versions[0].approvals.map((g: any) => [g.signer_name, g.meaning])).toEqual([['Ada Admin', 'approval']]);
+    expect((await req('GET', '/protocols')).data.find((x: any) => x.id === p.id).latest_approved).toBe(1);
+
+    const e = (await req('POST', '/entries', { title: 'Holder' })).data;
+    const form = new FormData();
+    form.append('file', new File(['certificate text'], 'certificate.txt', { type: 'text/plain' }));
+    const up = await app.request(`http://localhost/api/attachments?owner_kind=entry&owner_id=${e.id}`, { method: 'POST', headers: { host: 'localhost', 'x-samplestead': '1', origin: 'http://localhost', cookie: jar.ada! }, body: form });
+    const a = await up.json() as { id: number };
+    expect((await req('POST', `/attachments/${a.id}/sign`, { password: 'nope', meaning: 'review' })).status).toBe(403);
+    expect((await req('POST', `/attachments/${a.id}/sign`, { password: PW, meaning: 'approval', comment: 'Checked' })).status).toBe(200);
+    const listed = (await req('GET', `/attachments?owner_kind=entry&owner_id=${e.id}`)).data;
+    expect(listed[0].signatures.map((g: any) => [g.signer_name, g.meaning, g.comment])).toEqual([['Ada Admin', 'approval', 'Checked']]);
+    expect((await req('GET', '/audit/verify')).data.signatures.ok).toBe(true);
   });
 
   it('URS-AC-09 checks the current password, without opening a session, before a password change', async () => {

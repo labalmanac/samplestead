@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Ctx, audit } from './audit.js';
-import { DB, all, bad, get, notFound, now, run, tx } from './db.js';
+import { AppError, DB, all, bad, get, notFound, now, run, tx } from './db.js';
 import { reindex } from './search.js';
-import { authorizeSignature, writeSignature } from './signatures.js';
+import { loadSecurity } from './auth.js';
+import { Signature, authorizeSignature, signaturesOf, writeSignature } from './signatures.js';
 
 /* ───────────────────────── protocols ───────────────────────── */
 
@@ -12,8 +13,11 @@ export interface ProtocolVersion { id: number; protocol_id: number; version: num
 export interface Protocol { id: number; name: string; archived: number; created_at: string }
 
 export function listProtocols(db: DB) {
-  return all<Protocol & { latest_version: number; latest_version_id: number; updated_at: string; used_by: number }>(db, `
+  return all<Protocol & { latest_version: number; latest_version_id: number; updated_at: string; used_by: number; latest_approved: number; approved_version_id: number | null; approved_version: number | null }>(db, `
     SELECT p.*, v.version latest_version, v.id latest_version_id, v.created_at updated_at,
+      EXISTS (SELECT 1 FROM signature g WHERE g.entity = 'protocol_version' AND g.entity_id = v.id AND g.meaning = 'approval') latest_approved,
+      (SELECT a.id FROM protocol_version a WHERE a.protocol_id = p.id AND EXISTS (SELECT 1 FROM signature g WHERE g.entity = 'protocol_version' AND g.entity_id = a.id AND g.meaning = 'approval') ORDER BY a.version DESC LIMIT 1) approved_version_id,
+      (SELECT a.version FROM protocol_version a WHERE a.protocol_id = p.id AND EXISTS (SELECT 1 FROM signature g WHERE g.entity = 'protocol_version' AND g.entity_id = a.id AND g.meaning = 'approval') ORDER BY a.version DESC LIMIT 1) approved_version,
       (SELECT count(*) FROM entry e JOIN protocol_version pv ON pv.id = e.protocol_version_id WHERE pv.protocol_id = p.id) used_by
     FROM protocol p JOIN protocol_version v ON v.protocol_id = p.id
     WHERE p.archived = 0 AND v.version = (SELECT max(version) FROM protocol_version WHERE protocol_id = p.id) ORDER BY p.name`);
@@ -23,7 +27,30 @@ export function getProtocol(db: DB, id: number) {
   if (!p) throw notFound('Protocol');
   const versions = all<ProtocolVersion & { author: string | null }>(db, `
     SELECT v.*, u.display_name author FROM protocol_version v LEFT JOIN person u ON u.id = v.created_by WHERE protocol_id = ? ORDER BY version DESC`, id);
-  return { ...p, versions };
+  return { ...p, versions: versions.map((v) => ({ ...v, approvals: signaturesOf(db, 'protocol_version', v.id) as Signature[] })) };
+}
+export const isApproved = (db: DB, versionId: number): boolean =>
+  !!get(db, `SELECT 1 FROM signature WHERE entity = 'protocol_version' AND entity_id = ? AND meaning = 'approval'`, versionId);
+/**
+ * Approve a protocol version for use. This is a signature, and only an admin can give it.
+ * The text of a version never changes, so the approval holds for exactly what was read.
+ */
+export function approveProtocolVersion(ctx: Ctx, versionId: number, sign: { password: unknown; comment?: string }) {
+  const v = getProtocolVersion(ctx.db, versionId);
+  if (ctx.actor.role !== 'admin') throw new AppError(403, 'Only an admin can approve a protocol');
+  if (get(ctx.db, `SELECT 1 FROM signature WHERE entity = 'protocol_version' AND entity_id = ? AND signer_id = ? AND meaning = 'approval'`, versionId, ctx.actor.id)) throw bad('You have already approved this version');
+  authorizeSignature(ctx, sign?.password);
+  return tx(ctx.db, () => {
+    writeSignature(ctx, 'protocol_version', versionId, 'approval', sign.comment);
+    audit(ctx, 'approve', 'protocol', v.protocol_id, null, { version: v.version, approved_by: ctx.actor.name });
+    return getProtocol(ctx.db, v.protocol_id);
+  });
+}
+/** When the lab asks for it, an entry can only follow a protocol version that has been approved. */
+function checkProtocolForEntry(db: DB, versionId: number | null | undefined): void {
+  if (versionId == null) return;
+  const v = getProtocolVersion(db, versionId);
+  if (loadSecurity(db).require_approved_protocols && !isApproved(db, versionId)) throw bad(`Version ${v.version} of "${v.name}" has not been approved yet. Ask an admin to approve it, or choose an approved version`);
 }
 export function getProtocolVersion(db: DB, versionId: number) {
   const v = get<ProtocolVersion & { name: string }>(db, 'SELECT v.*, p.name FROM protocol_version v JOIN protocol p ON p.id = v.protocol_id WHERE v.id = ?', versionId);
@@ -123,7 +150,7 @@ export function createEntry(ctx: Ctx, input: EntryInput) {
   const date = input.entry_date ?? now().slice(0, 10);
   if (!DATE.test(date)) throw bad('Entry date must be YYYY-MM-DD');
   return tx(ctx.db, () => {
-    if (input.protocol_version_id != null) getProtocolVersion(ctx.db, input.protocol_version_id);
+    checkProtocolForEntry(ctx.db, input.protocol_version_id);
     const t = now();
     const { id } = run(ctx.db, 'INSERT INTO entry (title, entry_date, body_md, protocol_version_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
       title, date, input.body_md ?? '', input.protocol_version_id ?? null, ctx.actor.id, t, t);
@@ -141,7 +168,8 @@ export function updateEntry(ctx: Ctx, id: number, patch: Partial<EntryInput>) {
     if (!title) throw bad('Entry title is required');
     const date = patch.entry_date ?? before.entry_date;
     if (!DATE.test(date)) throw bad('Entry date must be YYYY-MM-DD');
-    if (patch.protocol_version_id != null) getProtocolVersion(ctx.db, patch.protocol_version_id);
+    if (patch.protocol_version_id != null && patch.protocol_version_id !== before.protocol_version_id) checkProtocolForEntry(ctx.db, patch.protocol_version_id);
+    else if (patch.protocol_version_id != null) getProtocolVersion(ctx.db, patch.protocol_version_id);
     run(ctx.db, 'UPDATE entry SET title = ?, entry_date = ?, body_md = ?, protocol_version_id = ?, updated_at = ? WHERE id = ?',
       title, date, patch.body_md ?? before.body_md, patch.protocol_version_id === undefined ? before.protocol_version_id : patch.protocol_version_id, now(), id);
     if (patch.sample_ids) setEntrySamples(ctx.db, id, patch.sample_ids);
@@ -159,10 +187,11 @@ export function lockEntry(ctx: Ctx, id: number, sign: { password: unknown; comme
   return tx(ctx.db, () => {
     const before = entrySnapshot(ctx.db, id);
     if (before.status === 'locked') throw bad('This entry is already locked');
+    checkProtocolForEntry(ctx.db, before.protocol_version_id);
     run(ctx.db, `UPDATE entry SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ?`, now(), now(), id);
     audit(ctx, 'lock', 'entry', id, { status: 'draft' }, { status: 'locked' });
     // the author signs for having written it; anyone else who closes it signs for taking responsibility
-    writeSignature(ctx, id, before.created_by === ctx.actor.id ? 'authorship' : 'responsibility', sign.comment);
+    writeSignature(ctx, 'entry', id, before.created_by === ctx.actor.id ? 'authorship' : 'responsibility', sign.comment);
     return getEntry(ctx.db, id);
   });
 }

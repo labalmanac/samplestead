@@ -6,7 +6,7 @@ Security fixes go into the latest release. Older releases are not patched.
 
 | Version | Supported |
 |---|---|
-| 0.3.x | Yes |
+| 0.4.x | Yes |
 | older | No |
 
 ## Reporting a vulnerability

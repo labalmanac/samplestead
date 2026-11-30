@@ -169,7 +169,7 @@ export function reviewEntry(ctx: Ctx, entryId: number, sign: { password: unknown
     check();
     const { id } = run(ctx.db, 'INSERT INTO entry_review (entry_id, reviewer_id, reviewer_name, comment, created_at) VALUES (?,?,?,?,?)', entryId, ctx.actor.id, ctx.actor.name, String(comment ?? '').trim().slice(0, 2000), now());
     audit(ctx, 'review', 'entry', entryId, null, { reviewer: ctx.actor.name, comment: String(comment ?? '').trim().slice(0, 200) || undefined });
-    writeSignature(ctx, entryId, 'review', comment);
+    writeSignature(ctx, 'entry', entryId, 'review', comment);
     return get<EntryReview>(ctx.db, 'SELECT * FROM entry_review WHERE id = ?', id)!;
   });
 }

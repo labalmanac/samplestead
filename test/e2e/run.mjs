@@ -153,7 +153,17 @@ await step('notebook: write, preview, save, lock', async () => {
   await waitText('Author');
   await shot('entry-locked', false);
 });
-await step('protocol versions', async () => { await nav('/protocols/1', 'Thawing cryopreserved cells'); await waitText('Version 2'); await shot('protocol', false); });
+await step('protocol versions', async () => { await nav('/protocols/1', 'Thawing cryopreserved cells'); await waitText('Version 2'); await waitText('Approver'); await shot('protocol', false); });
+await step('protocols: an admin approves a version by signing it', async () => {
+  await nav('/protocols/3', 'has not been approved');
+  await clickText('button', 'Approve version 1');
+  await waitText('An approval cannot be withdrawn');
+  await page.type('.modal input[type=password]', 'samplestead-demo');
+  await clickText('.modal-foot button', 'Approve and sign');
+  await waitText('Approver');
+  if ((await text()).includes('has not been approved')) throw new Error('still shown as not approved');
+  await shot('protocol-approved', false);
+});
 await step('result set page builds its own view', async () => { await nav('/results/2', 'Viability screen plate 1'); await waitText('Four-parameter logistic fit'); await new Promise((r) => setTimeout(r, 1500)); await shot('result'); });
 await step('import wizard: samples from CSV', async () => {
   await nav('/import', 'Bring in a sample list');
@@ -285,6 +295,19 @@ await step('notebook: a second person signs a locked entry', async () => {
   await waitText('Read and agreed');
   await waitText('Reviewer');
   await shot('entry-review');
+});
+await step('notebook: sign an attached file', async () => {
+  await nav('/notebook', 'Dated entries');
+  await clickText('td a', 'Cell thaw record');
+  await page.waitForSelector('button[aria-label^="Sign pasted-"]');
+  await page.click('button[aria-label^="Sign pasted-"]');
+  await waitText('A signature cannot be withdrawn');
+  await page.type('.modal input[type=password]', 'samplestead-demo');
+  await page.select('.modal select', 'approval');
+  await clickText('.modal-foot button', 'Sign');
+  await waitText('File signed');
+  await page.waitForFunction(() => [...document.querySelectorAll('.badge.plain')].some((b) => b.textContent === 'Approver'));
+  await shot('file-signed', false);
 });
 await step('dashboards: write a view by hand and pin it', async () => {
   await nav('/dashboards', 'Lab overview');

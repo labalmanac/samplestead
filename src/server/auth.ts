@@ -138,19 +138,21 @@ export function confirmPassword(db: DB, userId: number | null, password: unknown
 }
 
 /* security settings an admin can change */
-export interface SecuritySettings { session_idle_minutes: number }
+export interface SecuritySettings { session_idle_minutes: number; require_approved_protocols: boolean }
 export const MAX_IDLE_MINUTES = 30 * 24 * 60;
 export function loadSecurity(db: DB): SecuritySettings {
   const s = getSetting<Partial<SecuritySettings>>(db, 'security', {});
   const idle = Number(s.session_idle_minutes);
-  return { session_idle_minutes: Number.isInteger(idle) && idle > 0 ? Math.min(idle, MAX_IDLE_MINUTES) : 0 };
+  return { session_idle_minutes: Number.isInteger(idle) && idle > 0 ? Math.min(idle, MAX_IDLE_MINUTES) : 0, require_approved_protocols: s.require_approved_protocols === true };
 }
 export function saveSecurity(ctx: Ctx, input: Partial<SecuritySettings>): SecuritySettings {
-  const idle = Number(input.session_idle_minutes ?? 0);
-  if (!Number.isInteger(idle) || idle < 0 || idle > MAX_IDLE_MINUTES) throw bad(`The idle time must be a whole number of minutes between 0 and ${MAX_IDLE_MINUTES}`);
   return tx(ctx.db, () => {
     const before = loadSecurity(ctx.db);
-    setSetting(ctx.db, 'security', { session_idle_minutes: idle });
+    const idle = Number(input.session_idle_minutes ?? before.session_idle_minutes);
+    if (!Number.isInteger(idle) || idle < 0 || idle > MAX_IDLE_MINUTES) throw bad(`The idle time must be a whole number of minutes between 0 and ${MAX_IDLE_MINUTES}`);
+    const approved = input.require_approved_protocols ?? before.require_approved_protocols;
+    if (typeof approved !== 'boolean') throw bad('The protocol approval setting must be on or off');
+    setSetting(ctx.db, 'security', { session_idle_minutes: idle, require_approved_protocols: approved });
     const after = loadSecurity(ctx.db);
     audit(ctx, 'update', 'settings', null, { security: before }, { security: after });
     return after;

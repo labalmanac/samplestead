@@ -20,12 +20,12 @@ import { AppError, DB, all, bad, get, notFound } from './db.js';
 import { deleteTemplate, listBackups, listEvents, listOrders, listReviews, listTemplates, makeBackup, placeSamples, receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus, today } from './extras.js';
 import { exportEln, exportJson, samplesTable } from './exporters.js';
 import { applyResultImport, applySampleImport, buildResultRows, planSampleImport, suggestResultMapping } from './importers.js';
-import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry, verifyAttachments } from './notebook.js';
+import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, approveProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry, verifyAttachments } from './notebook.js';
 import { QueryRunner } from './queryrunner.js';
 import { createResultSet, deleteResultSet, getResultSet, listResultSets } from './results.js';
 import { aliquot, boxContents, createLocation, createSample, createType, findSampleByCode, freeSlots, lineage, listLocations, listSamples, listTypes, moveSamples, sampleDetail, updateLocation, updateSample, updateType } from './samples.js';
 import { search } from './search.js';
-import { listSignatures, verifySignatures } from './signatures.js';
+import { listSignatures, signAttachment, signaturesOf, verifySignatures } from './signatures.js';
 import { seedDemo, seedStarterTypes } from './seed.js';
 import { Table, detectPlateGrid, parseDelimited, readTabular, readXlsx, toCsv, toTable, writeXlsx } from './tabular.js';
 import { VERSION } from './version.js';
@@ -259,6 +259,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
   api.post('/protocols', async (c) => c.json(createProtocol(c.get('ctx'), await body(c))));
   api.get('/protocols/:id', (c) => c.json(getProtocol(db, num(c.req.param('id')))));
   api.post('/protocols/:id/versions', async (c) => c.json(addProtocolVersion(c.get('ctx'), num(c.req.param('id')), await body(c))));
+  api.post('/protocols/versions/:id/approve', async (c) => {
+    const b = await body<{ password?: string; comment?: string }>(c);
+    return c.json(approveProtocolVersion(c.get('ctx'), num(c.req.param('id')), { password: b.password, comment: b.comment }));
+  });
   api.patch('/protocols/:id', async (c) => c.json(archiveProtocol(c.get('ctx'), num(c.req.param('id')), !!(await body<{ archived?: boolean }>(c)).archived)));
 
   /* notebook */
@@ -299,7 +303,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const f = await readFile(c);
     return c.json(addAttachment(c.get('ctx'), kind, num(c.req.query('owner_id')), f.filename, f.mime, f.bytes));
   });
-  api.get('/attachments', (c) => c.json(all(db, 'SELECT * FROM attachment WHERE owner_kind = ? AND owner_id = ? ORDER BY id', c.req.query('owner_kind') ?? '', num(c.req.query('owner_id')))));
+  api.get('/attachments', (c) => c.json(all<{ id: number }>(db, 'SELECT * FROM attachment WHERE owner_kind = ? AND owner_id = ? ORDER BY id', c.req.query('owner_kind') ?? '', num(c.req.query('owner_id'))).map((a) => ({ ...a, signatures: signaturesOf(db, 'attachment', a.id) }))));
+  api.post('/attachments/:id/sign', async (c) => {
+    const b = await body<{ password?: string; meaning?: string; comment?: string }>(c);
+    return c.json(signAttachment(c.get('ctx'), num(c.req.param('id')), { password: b.password, meaning: b.meaning, comment: b.comment }));
+  });
   api.get('/attachments/:id', (c) => {
     const { meta, data } = readAttachment(db, dataDir, num(c.req.param('id')));
     const inline = SAFE_INLINE.has(meta.mime) && c.req.query('download') !== '1';
