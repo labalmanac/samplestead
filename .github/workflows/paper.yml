@@ -1,0 +1,26 @@
+# Builds a draft PDF of the JOSS paper in paper/ so the authors can read it as the journal would set it.
+name: Paper draft
+on:
+  push:
+    branches: [main]
+    paths: ['paper/**', '.github/workflows/paper.yml']
+  pull_request:
+    paths: ['paper/**', '.github/workflows/paper.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: openjournals/openjournals-draft-action@85a18372e48f551d8af9ddb7a747de685fbbb01c # v1.0
+        with:
+          journal: joss
+          paper-path: paper/paper.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: paper
+          path: paper/paper.pdf

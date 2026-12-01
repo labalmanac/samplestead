@@ -1,12 +1,12 @@
 # Builds the Docker image and tries it: on every pull request and push to main as a check,
-# and on a published release to push it to the GitHub container registry for amd64 and arm64.
+# and on a version tag, which is what makes a release (see release.yml), to push it to the GitHub container registry
+# for amd64 and arm64. A release made by a workflow does not start other workflows, so this one listens for the tag itself.
 name: Docker image
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
-  release:
-    types: [published]
 permissions:
   contents: read
 env:
@@ -51,17 +51,17 @@ jobs:
           test "$(docker inspect --format '{{.Config.User}}' samplestead:ci)" = "" # the wrapper drops to the node user itself
           test "$(docker run --rm -v restored:/data --entrypoint sh samplestead:ci -c 'stat -c %U /data/lab.db')" = "node"
       - name: Push
-        if: github.event_name == 'release'
+        if: github.ref_type == 'tag'
         env:
           TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag samplestead:ci "$image:${TAG#v}-${{ matrix.arch }}"
           docker push "$image:${TAG#v}-${{ matrix.arch }}"
   manifest:
-    if: github.event_name == 'release'
+    if: github.ref_type == 'tag'
     needs: image
     runs-on: ubuntu-latest
     permissions:
@@ -72,12 +72,9 @@ jobs:
       - name: Join the two images under the version and "latest"
         env:
           TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
+          TAG: ${{ github.ref_name }}
         run: |
           image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           version=${TAG#v}
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          tags="-t $image:$version"
-          if [ "$PRERELEASE" != "true" ]; then tags="$tags -t $image:latest"; fi
-          docker buildx imagetools create $tags "$image:$version-amd64" "$image:$version-arm64"
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" "$image:$version-amd64" "$image:$version-arm64"

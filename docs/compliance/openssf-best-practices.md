@@ -10,7 +10,7 @@ The [OpenSSF Best Practices badge](https://www.bestpractices.dev) is a self-asse
 | Basics | Basic documentation and reference documentation of the interface | `README.md`, `samplestead --help`, `skills/samplestead/SKILL.md` | Met |
 | Basics | Project site, repository and downloads over HTTPS | GitHub | Met |
 | Change control | Public version-controlled repository with interim versions | GitHub. The repository has to be public for this to hold. | Depends on visibility |
-| Change control | Unique version numbering, release notes | `package.json`, `CHANGELOG.md`. Releases should be tagged `v<version>`. | Met once releases are tagged |
+| Change control | Unique version numbering, release notes | `package.json`, `CHANGELOG.md`. A tag `v<version>` starts the release workflow, which uses the changelog section as the release notes. See [releases](../releases.md). | Met once releases are tagged |
 | Reporting | Bug-reporting process, with an archive | GitHub issues | Met |
 | Reporting | Vulnerability report process, private channel, response within 14 days | `SECURITY.md`. Turn on "Private vulnerability reporting" in the repository's security settings. | Met once the setting is on |
 | Quality | Working build system | `npm run build` | Met |

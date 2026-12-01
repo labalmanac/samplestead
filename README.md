@@ -266,6 +266,8 @@ samplestead is not validated software, and nothing here claims that it meets a r
 | [Part 11 mapping](docs/compliance/part11-mapping.md) and [ISO/IEC 17025 mapping](docs/compliance/iso17025-mapping.md) | Clause by clause: what the software is designed to support, the test that checks it, and what stays with the lab. |
 | [Validation pack](docs/validation/README.md) | Requirements, a requirements-to-tests traceability matrix, and IQ, OQ and PQ templates to run at your site. |
 | [Security policy](SECURITY.md) | How to report a vulnerability, and how the project looks after its dependencies. |
+| [Releases](docs/releases.md) | What a release holds, how to check that a download is the file the release workflow built, and how to make one. |
+| [Citing](docs/citing.md) | How to cite samplestead, and the state of its DOI and paper. |
 | [Changelog](CHANGELOG.md) | What changed in each release, and what to know before an upgrade. |
 
 Check a lab at any time with `node dist/server/cli.js verify --data ./my-lab`. It recomputes the audit chain, compares every signed entry with its signature, re-hashes every attached file, and exits with a non-zero status if anything does not match.
@@ -282,6 +284,8 @@ Only the 32-byte hash leaves the server, never a record. Proofs are stored in th
 
 `npm run sbom` writes a CycloneDX bill of materials for the installed dependency tree. To cite samplestead, use [CITATION.cff](CITATION.cff) or the "Cite this repository" button on GitHub.
 
+The same documents are built into a site with `npm run docs:build`, and published at https://labalmanac.github.io/samplestead/ once GitHub Pages is switched on for the repository.
+
 ## Development
 
 ```bash
@@ -291,6 +295,7 @@ npm run typecheck
 npm test
 npm run test:coverage   # the same tests with a coverage report and a floor
 npm run build && npm run test:e2e
+npm run docs:build      # the documentation site, into ./_site
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
