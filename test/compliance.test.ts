@@ -10,7 +10,11 @@ import { confirmPassword, createUser, login, logout, saveSecurity, updateUser, u
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { DB, SCHEMA_VERSION, migrate, openDb } from '../src/server/db.js';
+import { addSchedule, createEquipment, getEquipment, logEquipmentEvent, updateEquipment, updateSchedule } from '../src/server/equipment.js';
 import { reviewEntry } from '../src/server/extras.js';
+import { importInstrumentFile } from '../src/server/instrument.js';
+import { addAction, closeDeviation, decideChange, getChange, getDeviation, raiseDeviation, requestChange, resolveAction, updateDeviation } from '../src/server/quality.js';
+import { isTrained, recordTraining, withdrawTraining } from '../src/server/training.js';
 import { addAttachment, addProtocolVersion, approveProtocolVersion, createEntry, createProtocol, getProtocol, listProtocols, lockEntry, updateEntry, verifyAttachments } from '../src/server/notebook.js';
 import { QueryRunner } from '../src/server/queryrunner.js';
 import { createResultSet } from '../src/server/results.js';
@@ -282,6 +286,245 @@ describe('record integrity', () => {
   });
 });
 
+describe('equipment, training, deviations and change control', () => {
+  const day = (offset: number) => new Date(Date.now() + offset * 86400_000).toISOString().slice(0, 10);
+  const rules = (r: Record<string, boolean>) => saveSecurity(lab.ctx, r);
+  afterAll(() => { rules({ require_change_control: false, require_training: false, require_equipment_in_calibration: false }); });
+
+  it('URS-EQ-01 keeps a log for each instrument that can only grow, and moves a due date on when the work is logged', () => {
+    const eq = createEquipment(bob, { name: 'Balance', kind: 'Balance', serial: 'B-1' });
+    expect(eq.code).toMatch(/^EQ-\d{4}$/);
+    const s = addSchedule(bob, eq.id, { kind: 'calibration', name: 'Yearly calibration', interval_days: 365, next_due: day(-2) }).schedules[0]!;
+    expect(() => logEquipmentEvent(bob, eq.id, { schedule_id: s.id })).toThrow(/pass, adjusted or fail/);
+    expect(() => logEquipmentEvent(bob, eq.id, { schedule_id: s.id, result: 'pass', performed_on: day(2) })).toThrow(/before it is done/);
+    const after = logEquipmentEvent(bob, eq.id, { schedule_id: s.id, result: 'pass', performed_on: day(-1), certificate: 'CAL-77', performed_by: 'Calibration service' });
+    expect(after.schedules[0]!.next_due).toBe(day(364));
+    expect(after.events[0]).toMatchObject({ kind: 'calibration', result: 'pass', certificate: 'CAL-77', performed_by: 'Calibration service', actor_name: 'Bob Bench' });
+    const log = rows(lab.db, `SELECT * FROM audit WHERE entity = 'equipment' AND entity_id = ? AND action = 'log'`, eq.id);
+    expect(JSON.parse(log[0]!.after)).toMatchObject({ result: 'pass', due_before: day(-2), next_due: day(364) });
+    expect(() => lab.db.exec(`UPDATE equipment_event SET result = 'fail'`)).toThrow(/cannot be changed/);
+    expect(() => lab.db.exec('DELETE FROM equipment_event')).toThrow(/cannot be removed/);
+    // a due date moves by logging work. Moving it by hand needs a reason, which is kept
+    expect(() => updateSchedule(bob, s.id, { next_due: day(400) })).toThrow(/reason/);
+    updateSchedule({ ...bob, reason: 'Service visit booked for next month' }, s.id, { next_due: day(400) });
+    expect(rows(lab.db, `SELECT reason FROM audit WHERE entity = 'equipment' AND action = 'update_schedule' ORDER BY id DESC LIMIT 1`)[0]!.reason).toBe('Service visit booked for next month');
+    expect(verifyAudit(lab.db).ok).toBe(true);
+  });
+
+  it('URS-EQ-02 keeps equipment that is out of service, or overdue for calibration where the lab asks, out of new entries', () => {
+    const eq = createEquipment(bob, { name: 'Pipette P20' });
+    const s = addSchedule(bob, eq.id, { kind: 'calibration', interval_days: 180, next_due: day(-10) }).schedules[0]!;
+    const e = createEntry(bob, { title: 'Dilutions', equipment_ids: [eq.id] });
+    expect(e.equipment.map((x) => x.code)).toEqual([eq.code]);
+    // with the rule on, an instrument whose calibration is overdue cannot be named
+    rules({ require_equipment_in_calibration: true });
+    expect(() => createEntry(bob, { title: 'More dilutions', equipment_ids: [eq.id] })).toThrow(/due for calibration/);
+    expect(() => updateEntry(bob, createEntry(bob, { title: 'Later' }).id, { equipment_ids: [eq.id] })).toThrow(/due for calibration/);
+    // a failed calibration takes it out of service, and it stays out until someone says why it is fit again
+    expect(logEquipmentEvent(bob, eq.id, { schedule_id: s.id, result: 'fail' })).toMatchObject({ status: 'out_of_service' });
+    expect(getEquipment(lab.db, eq.id).schedules[0]!.next_due).toBe(day(-10));
+    rules({ require_equipment_in_calibration: false });
+    expect(() => createEntry(bob, { title: 'More dilutions', equipment_ids: [eq.id] })).toThrow(/out of service/);
+    // the entry that used it before it failed keeps naming it: that link is how the affected work is found
+    expect(updateEntry(bob, e.id, { body_md: 'Done before the failed calibration.' }).equipment).toHaveLength(1);
+    expect(getEquipment(lab.db, eq.id).entries.map((n) => n.id)).toEqual([e.id]);
+    expect(lockEntry(bob, e.id, { password: BOB_PW }).status).toBe('locked');
+    expect(() => updateEquipment(bob, eq.id, { status: 'in_service' })).toThrow(/reason/);
+    logEquipmentEvent(bob, eq.id, { schedule_id: s.id, result: 'adjusted' });
+    updateEquipment({ ...bob, reason: 'Seal replaced, recalibrated' }, eq.id, { status: 'in_service' });
+    rules({ require_equipment_in_calibration: true });
+    expect(createEntry(bob, { title: 'More dilutions', equipment_ids: [eq.id] }).equipment).toHaveLength(1);
+    rules({ require_equipment_in_calibration: false });
+  });
+
+  it('URS-EQ-03 covers the equipment an entry names with its signature and holds it once the entry is locked', () => {
+    const eq = createEquipment(bob, { name: 'Centrifuge' }), other = createEquipment(bob, { name: 'Vortex' });
+    const plain = createEntry(bob, { title: 'No equipment' });
+    const e = createEntry(bob, { title: 'Spin' });
+    const before = entryHash(lab.db, e.id);
+    updateEntry(bob, e.id, { equipment_ids: [eq.id] });
+    expect(entryHash(lab.db, e.id)).not.toBe(before);
+    lockEntry(bob, e.id, { password: BOB_PW });
+    expect(() => updateEntry(bob, e.id, { equipment_ids: [other.id] })).toThrow(/locked/);
+    expect(() => lab.db.prepare('INSERT INTO entry_equipment (entry_id, equipment_id) VALUES (?,?)').run(e.id, other.id)).toThrow(/locked entry cannot be changed/);
+    expect(() => lab.db.prepare('DELETE FROM entry_equipment WHERE entry_id = ?').run(e.id)).toThrow(/locked entry cannot be changed/);
+    expect(verifySignatures(lab.db).ok).toBe(true);
+    // an entry without equipment keeps the fingerprint that earlier releases gave it
+    const p = lab.db.prepare('SELECT title, entry_date, body_md, protocol_version_id FROM entry WHERE id = ?').get(plain.id) as Record<string, unknown>;
+    expect(entryHash(lab.db, plain.id)).toBe(crypto.createHash('sha256').update(JSON.stringify(['entry', plain.id, p.title, p.entry_date, p.body_md, p.protocol_version_id, [], []])).digest('hex'));
+  });
+
+  it('URS-TR-01 takes a training record only from an admin, by signature, and never changes it: it can only be withdrawn with a reason', () => {
+    const p = createProtocol(bob, { name: 'Weighing', body_md: 'v1' });
+    const input = { user_id: bob.actor.id!, protocol_id: p.id, trained_on: day(-5), expires_on: day(360) };
+    expect(() => recordTraining(bob, input, { password: BOB_PW })).toThrow(/Only an admin/);
+    expect(() => recordTraining(lab.ctx, input, { password: 'wrong' })).toThrow(/password is not correct/);
+    expect(() => recordTraining({ ...lab.ctx, via: 'agent' }, input, { password: PW })).toThrow(/Only a signed-in person/);
+    expect(() => recordTraining(lab.ctx, { ...input, trained_on: day(3) }, { password: PW })).toThrow(/before it has taken place/);
+    expect(rows(lab.db, 'SELECT count(*) n FROM training_record WHERE protocol_id = ?', p.id)[0]!.n).toBe(0);
+    const t = recordTraining(lab.ctx, input, { password: PW, comment: 'Watched two weighings' });
+    expect(t).toMatchObject({ user_id: bob.actor.id, protocol: 'Weighing', trained_version: 1, trainer_name: 'Ada Admin' });
+    expect(t.signatures[0]).toMatchObject({ signer_name: 'Ada Admin', meaning: 'approval', comment: 'Watched two weighings', record_hash: recordHash(lab.db, 'training_record', t.id) });
+    expect(() => lab.db.prepare(`UPDATE training_record SET expires_on = '2099-01-01' WHERE id = ?`).run(t.id)).toThrow(/cannot be changed/);
+    expect(() => lab.db.prepare('DELETE FROM training_record WHERE id = ?').run(t.id)).toThrow(/cannot be removed/);
+    expect(isTrained(lab.db, bob.actor.id!, p.versions[0]!.id)).toBe(true);
+    expect(() => withdrawTraining(bob, t.id, 'x')).toThrow(/Only an admin/);
+    expect(() => withdrawTraining(lab.ctx, t.id, ' ')).toThrow(/reason/);
+    expect(withdrawTraining(lab.ctx, t.id, 'Weighed without the draught shield twice')).toMatchObject({ withdrawn_by: 'Ada Admin', withdrawn_reason: 'Weighed without the draught shield twice' });
+    expect(isTrained(lab.db, bob.actor.id!, p.versions[0]!.id)).toBe(false);
+    expect(() => lab.db.prepare('UPDATE training_record SET withdrawn_at = NULL WHERE id = ?').run(t.id)).toThrow(/cannot be changed/);
+    expect(rows(lab.db, `SELECT reason FROM audit WHERE entity = 'training_record' AND action = 'withdraw' AND entity_id = ?`, t.id)[0]!.reason).toMatch(/draught shield/);
+    // a withdrawal is not part of what the trainer signed, so the signature still matches
+    expect(verifySignatures(lab.db).ok).toBe(true);
+  });
+
+  it('URS-TR-02 can hold entries to people whose training on the protocol is current', () => {
+    const p = createProtocol(lab.ctx, { name: 'Titration', body_md: 'v1' });
+    const v1 = p.versions[0]!.id;
+    const draft = createEntry(bob, { title: 'Written before the rule', protocol_version_id: v1 });
+    const done = createEntry(lab.ctx, { title: 'For review', protocol_version_id: v1 });
+    lockEntry(lab.ctx, done.id, { password: PW });
+    rules({ require_training: true });
+    expect(() => createEntry(bob, { title: 'Run 1', protocol_version_id: v1 })).toThrow(/no current training on "Titration"/);
+    expect(() => lockEntry(bob, draft.id, { password: BOB_PW })).toThrow(/no current training/);
+    expect(() => reviewEntry(bob, done.id, { password: BOB_PW })).toThrow(/no current training/);
+    expect(createEntry(bob, { title: 'No protocol' }).id).toBeGreaterThan(0);
+    // training that has run out does not count
+    recordTraining(lab.ctx, { user_id: bob.actor.id!, protocol_id: p.id, trained_on: day(-400), expires_on: day(-35) }, { password: PW });
+    expect(() => createEntry(bob, { title: 'Run 1', protocol_version_id: v1 })).toThrow(/no current training/);
+    recordTraining(lab.ctx, { user_id: bob.actor.id!, protocol_id: p.id, trained_on: day(-1) }, { password: PW });
+    expect(lockEntry(bob, draft.id, { password: BOB_PW }).status).toBe('locked');
+    expect(reviewEntry(bob, done.id, { password: BOB_PW }).reviewer_name).toBe('Bob Bench');
+    // it carries over to a new version, until a change asks for retraining
+    const v2 = addProtocolVersion(lab.ctx, p.id, { body_md: 'v2, wording only' }).versions[0]!.id;
+    expect(isTrained(lab.db, bob.actor.id!, v2)).toBe(true);
+    const v3 = addProtocolVersion(lab.ctx, p.id, { body_md: 'v3, new endpoint' }, { change: 'CHG-TEST', retrain: true }).versions[0]!.id;
+    expect(isTrained(lab.db, bob.actor.id!, v3)).toBe(false);
+    expect(isTrained(lab.db, bob.actor.id!, v2)).toBe(true);
+    expect(() => createEntry(bob, { title: 'Run 2', protocol_version_id: v3 })).toThrow(/version 3/);
+    recordTraining(lab.ctx, { user_id: bob.actor.id!, protocol_id: p.id }, { password: PW });
+    expect(createEntry(bob, { title: 'Run 2', protocol_version_id: v3 }).protocol?.version).toBe(3);
+    rules({ require_training: false });
+    expect(createEntry(lab.ctx, { title: 'Rule off', protocol_version_id: v3 }).id).toBeGreaterThan(0);
+  });
+
+  it('URS-DV-01 closes a deviation only by an admin\'s signature, once it has a root cause and no open action', () => {
+    const d = raiseDeviation(bob, { title: 'Plate left on the bench overnight', severity: 'major', occurred_on: day(-1) });
+    expect(d).toMatchObject({ code: expect.stringMatching(/^DEV-\d{4}$/), status: 'open', raised_by: bob.actor.id });
+    const withAction = addAction(bob, d.id, { kind: 'corrective', description: 'Add a step to the checklist', owner_id: bob.actor.id, due_on: day(7) });
+    expect(() => closeDeviation(bob, d.id, { password: BOB_PW })).toThrow(/Only an admin/);
+    expect(() => closeDeviation(lab.ctx, d.id, { password: PW })).toThrow(/root cause/);
+    updateDeviation(bob, d.id, { root_cause: 'The end-of-day checklist does not mention plates.' });
+    expect(() => closeDeviation(lab.ctx, d.id, { password: PW })).toThrow(/1 action is still open/);
+    expect(() => resolveAction(bob, withAction.actions[0]!.id, { status: 'done' })).toThrow(/what was done/);
+    resolveAction(bob, withAction.actions[0]!.id, { status: 'done', outcome: 'Checklist changed and read out at the meeting.' });
+    expect(() => closeDeviation(lab.ctx, d.id, { password: 'wrong' })).toThrow(/password is not correct/);
+    expect(getDeviation(lab.db, d.id).status).toBe('open');
+    const closed = closeDeviation(lab.ctx, d.id, { password: PW, comment: 'Effective' });
+    expect(closed).toMatchObject({ status: 'closed' });
+    expect(closed.signatures[0]).toMatchObject({ signer_name: 'Ada Admin', meaning: 'approval', comment: 'Effective', record_hash: recordHash(lab.db, 'deviation', d.id) });
+    const trail = rows(lab.db, `SELECT action, actor_name FROM audit WHERE entity = 'deviation' AND entity_id = ? ORDER BY id`, d.id).map((r) => `${r.actor_name} ${r.action}`);
+    expect(trail).toEqual(['Bob Bench create', 'Bob Bench add_action', 'Bob Bench update', 'Bob Bench complete_action', 'Ada Admin close', 'Ada Admin sign']);
+  });
+
+  it('URS-DV-02 holds a closed deviation and its actions in the database itself, and never removes a deviation', () => {
+    const d = raiseDeviation(bob, { title: 'Wrong buffer lot', root_cause: 'Two lots shared a shelf.' });
+    const a = addAction(bob, d.id, { kind: 'correction', description: 'Repeat the run' }).actions[0]!;
+    expect(() => lab.db.prepare('DELETE FROM deviation WHERE id = ?').run(d.id)).toThrow(/cannot be removed/);
+    expect(() => lab.db.prepare('DELETE FROM capa_action WHERE id = ?').run(a.id)).toThrow(/cannot be removed/);
+    resolveAction(bob, a.id, { status: 'cancelled', outcome: 'The run was not affected.' });
+    closeDeviation(lab.ctx, d.id, { password: PW });
+    expect(() => updateDeviation(bob, d.id, { title: 'x' })).toThrow(/closed/);
+    expect(() => addAction(bob, d.id, { description: 'late' })).toThrow(/closed/);
+    expect(() => lab.db.prepare(`UPDATE deviation SET root_cause = 'x' WHERE id = ?`).run(d.id)).toThrow(/closed deviation cannot be changed/);
+    expect(() => lab.db.prepare(`UPDATE capa_action SET outcome = 'x' WHERE id = ?`).run(a.id)).toThrow(/closed deviation cannot be changed/);
+    expect(() => lab.db.prepare(`INSERT INTO capa_action (deviation_id, kind, description, created_at) VALUES (?, 'corrective', 'x', 'x')`).run(d.id)).toThrow(/closed deviation cannot be changed/);
+    expect(verifySignatures(lab.db).ok).toBe(true);
+  });
+
+  it('URS-CC-01 approves a change only by the signature of an admin who did not ask for it, and writes the approved text as the next version', () => {
+    const p = createProtocol(bob, { name: 'Buffer preparation', body_md: 'v1 text' });
+    expect(() => requestChange(bob, { protocol_id: p.id, title: 'pH', reason: '', proposed_body_md: 'v2 text' })).toThrow(/why/);
+    expect(() => requestChange(bob, { protocol_id: p.id, title: 'pH', reason: 'x', proposed_body_md: 'v1 text' })).toThrow(/same as the current/);
+    const c = requestChange(bob, { protocol_id: p.id, title: 'Adjust pH at room temperature', reason: 'pH drifted when adjusted cold.', impact: 'None on stored buffer.', proposed_body_md: 'v2 text', retraining: true });
+    expect(c).toMatchObject({ code: expect.stringMatching(/^CHG-\d{4}$/), status: 'open', base_version: 1, requested_by_name: 'Bob Bench' });
+    expect(() => decideChange(bob, c.id, { approve: true, password: BOB_PW })).toThrow(/Only an admin/);
+    expect(() => decideChange(lab.ctx, c.id, { approve: true, password: 'wrong' })).toThrow(/password is not correct/);
+    expect(() => decideChange(lab.ctx, c.id, { approve: false })).toThrow(/why the change is rejected/);
+    expect(getProtocol(lab.db, p.id).versions).toHaveLength(1);
+    const done = decideChange(lab.ctx, c.id, { approve: true, password: PW, note: 'Agreed at the lab meeting' });
+    expect(done).toMatchObject({ status: 'approved', decided_by_name: 'Ada Admin', new_version: 2 });
+    expect(done.signatures[0]).toMatchObject({ signer_name: 'Ada Admin', meaning: 'approval', record_hash: recordHash(lab.db, 'change_request', c.id) });
+    const v2 = getProtocol(lab.db, p.id).versions[0]!;
+    expect(v2).toMatchObject({ version: 2, body_md: 'v2 text', retrain: 1, change_note: `${c.code}: Adjust pH at room temperature` });
+    expect(v2.approvals.map((g) => [g.signer_name, g.meaning])).toEqual([['Ada Admin', 'approval']]);
+    // a decided request is held by the database, and cannot be decided twice
+    expect(() => decideChange(lab.ctx, c.id, { approve: false, note: 'second thoughts' })).toThrow(/already been approved/);
+    expect(() => lab.db.prepare(`UPDATE change_request SET proposed_body_md = 'x' WHERE id = ?`).run(c.id)).toThrow(/decided change request cannot be changed/);
+    expect(() => lab.db.prepare('DELETE FROM change_request WHERE id = ?').run(c.id)).toThrow(/cannot be removed/);
+    // the person who asked cannot approve, and a request written against an old version cannot be approved at all
+    const own = requestChange(lab.ctx, { protocol_id: p.id, title: 'Own idea', reason: 'x', proposed_body_md: 'v3 by ada' });
+    expect(() => decideChange(lab.ctx, own.id, { approve: true, password: PW })).toThrow(/another admin/);
+    const stale = requestChange(bob, { protocol_id: p.id, title: 'Stale', reason: 'x', proposed_body_md: 'v3 by bob' });
+    addProtocolVersion(bob, p.id, { body_md: 'v3 direct' });
+    expect(() => decideChange(lab.ctx, stale.id, { approve: true, password: PW })).toThrow(/moved to version 3/);
+    expect(decideChange(lab.ctx, stale.id, { approve: false, note: 'Out of date' })).toMatchObject({ status: 'rejected', decision_note: 'Out of date', new_version: null });
+    expect(verifySignatures(lab.db).ok).toBe(true);
+  });
+
+  it('URS-CC-02 can hold protocol changes to approved change requests', () => {
+    const p = createProtocol(bob, { name: 'Autoclave run', body_md: 'v1' });
+    rules({ require_change_control: true });
+    expect(() => addProtocolVersion(bob, p.id, { body_md: 'v2 direct' })).toThrow(/under change control/);
+    expect(() => addProtocolVersion(lab.ctx, p.id, { body_md: 'v2 direct' })).toThrow(/under change control/);
+    const c = requestChange(bob, { protocol_id: p.id, title: 'Longer cycle', reason: 'Indicator strips failed twice.', proposed_body_md: 'v2 by request' });
+    expect(getProtocol(lab.db, p.id).versions).toHaveLength(1);
+    decideChange(lab.ctx, c.id, { approve: true, password: PW });
+    expect(getProtocol(lab.db, p.id).versions[0]).toMatchObject({ version: 2, body_md: 'v2 by request' });
+    expect(getChange(lab.db, c.id).protocol_version_id).toBe(getProtocol(lab.db, p.id).versions[0]!.id);
+    const row = rows(lab.db, `SELECT after FROM audit WHERE entity = 'protocol' AND entity_id = ? AND action = 'new_version'`, p.id)[0]!;
+    expect(JSON.parse(row.after)).toMatchObject({ version: 2, change_request: c.code });
+    rules({ require_change_control: false });
+    expect(addProtocolVersion(bob, p.id, { body_md: 'v3 direct' }).versions[0]!.version).toBe(3);
+  });
+
+  it('URS-IF-01 attaches an instrument file unchanged and reads its values into a result set tied to the entry, the file and the instrument, all or nothing', () => {
+    const reader = createEquipment(bob, { name: 'Plate reader' });
+    const s = createSample(bob, { type_id: createType(lab.ctx, { name: 'Lysate', prefix: 'LY' }).id, name: 'Lysate 1' });
+    const e = createEntry(bob, { title: 'Absorbance run' });
+    const csv = ['Instrument: Reader 3000', 'Wavelength: 450 nm', '', 'Read 1,,,', ',1,2,3', 'A,0.11,0.12,0.13', 'B,0.21,0.22,0.23', '', 'Read 2,,,', ',1,2,3', 'A,1.11,1.12,1.13', 'B,1.21,1.22,'].join('\n');
+    const bytes = Buffer.from(csv);
+    const layout = { filename: 'layout.csv', bytes: Buffer.from(`Well,Sample\nA1,${s.code}\nB3,NOT-A-CODE`) };
+    const out = importInstrumentFile(bob, e.id, { filename: 'run 7.csv', mime: 'text/csv', bytes, equipment_id: reader.id, unit: 'AU', layout });
+    expect(out.reads).toEqual([{ label: 'Read 1', wells: 6 }, { label: 'Read 2', wells: 5 }]);
+    expect(out.meta).toEqual([['Instrument', 'Reader 3000'], ['Wavelength', '450 nm']]);
+    expect(out.attachment).toMatchObject({ owner_kind: 'entry', owner_id: e.id, size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+    expect(fs.readFileSync(path.join(lab.dataDir, 'attachments', out.attachment.sha256))).toEqual(bytes);
+    expect(out.result_set).toMatchObject({ entry_id: e.id, source_attachment_id: out.attachment.id, equipment_id: reader.id, row_count: 11, run_date: e.entry_date });
+    const values = rows(lab.db, 'SELECT well, analyte, value, unit, sample_id FROM result WHERE result_set_id = ? ORDER BY analyte, well', out.result_set.id);
+    expect(values[0]).toEqual({ well: 'A1', analyte: 'Read 1', value: 0.11, unit: 'AU', sample_id: s.id });
+    expect(values.filter((v) => v.analyte === 'Read 2').map((v) => v.value)).toEqual([1.11, 1.12, 1.13, 1.21, 1.22]);
+    expect(out.entry.equipment.map((x) => x.id)).toEqual([reader.id]);
+    expect(out.entry.result_sets.map((r) => r.id)).toEqual([out.result_set.id]);
+    const trail = rows(lab.db, `SELECT action, via, after FROM audit WHERE entity = 'entry' AND entity_id = ? ORDER BY id`, e.id);
+    expect(trail.map((r) => r.action)).toEqual(['create', 'attach', 'instrument_file']);
+    expect(JSON.parse(trail[2]!.after)).toMatchObject({ sha256: out.attachment.sha256, result_set_id: out.result_set.id, rows: 11, equipment: reader.code });
+    // a file that cannot be read, or an instrument that is out of service, leaves nothing behind
+    const counts = () => rows(lab.db, `SELECT (SELECT count(*) FROM attachment) a, (SELECT count(*) FROM result_set) r, (SELECT count(*) FROM audit) n`)[0];
+    const before = counts();
+    expect(() => importInstrumentFile(bob, e.id, { filename: 'notes.csv', mime: 'text/csv', bytes: Buffer.from('just,some\nwords,here') })).toThrow(/No plate grid/);
+    updateEquipment({ ...bob, reason: 'Lamp failed' }, reader.id, { status: 'out_of_service' });
+    expect(() => importInstrumentFile(bob, e.id, { filename: 'run 8.csv', mime: 'text/csv', bytes, equipment_id: reader.id })).toThrow(/out of service/);
+    expect({ ...counts(), n: 0 }).toEqual({ ...before, n: 0 });
+    expect(counts()!.n).toBe(before!.n + 1);
+    // the file is part of what the author signs, and a locked entry takes no more files
+    lockEntry(bob, e.id, { password: BOB_PW });
+    expect(() => importInstrumentFile(bob, e.id, { filename: 'late.csv', mime: 'text/csv', bytes })).toThrow(/locked/);
+    expect(verifySignatures(lab.db).ok).toBe(true);
+    expect(verifyAttachments(lab.db, lab.dataDir).ok).toBe(true);
+  });
+});
+
 describe('access control', () => {
   it('URS-AC-01 keeps usernames unique and deactivates accounts instead of deleting them', () => {
     expect(() => createUser(lab.ctx, { username: 'BOB', display_name: 'Another Bob', password: 'long enough pw', role: 'member' })).toThrow(/taken/);
@@ -393,7 +636,12 @@ describe('upgrading', () => {
     migrate(db, 3);
     db.exec(`INSERT INTO auth_user (username, display_name, role, pw_hash, created_at) VALUES ('old', 'Old Hand', 'admin', 'x', 'x');
       INSERT INTO entry (title, entry_date, body_md, created_at, updated_at) VALUES ('Signed in 0.3.0', '2026-11-30', 'text', 'x', 'x')`);
-    const hash = entryHash(db, 1);
+    // the fingerprint of the same entry, as this release computes it
+    const now = new DatabaseSync(':memory:');
+    migrate(now);
+    now.exec(`INSERT INTO entry (title, entry_date, body_md, created_at, updated_at) VALUES ('Signed in 0.3.0', '2026-11-30', 'text', 'x', 'x')`);
+    const hash = entryHash(now, 1);
+    now.close();
     db.prepare(`INSERT INTO signature (entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at) VALUES ('entry', 1, 1, 'Old Hand', 'authorship', 'kept', ?, '2026-11-30T10:00:00.000Z')`).run(hash);
     expect(() => db.exec(`INSERT INTO signature (entity, entity_id, signer_id, signer_name, meaning, record_hash, signed_at) VALUES ('attachment', 1, 1, 'x', 'review', 'x', 'x')`)).toThrow(/CHECK/);
     migrate(db);
@@ -487,6 +735,38 @@ describe('controls at the API', () => {
     expect(back.signatures.map((s: any) => [s.signer_name, s.meaning, s.comment])).toEqual([['Ada Admin', 'authorship', 'Final'], ['Mel Member', 'review', 'Agreed']]);
     expect((await req('PATCH', `/entries/${e.id}`, { body_md: 'edit after signing' })).status).toBe(400);
     who = 'ada';
+  });
+
+  it('URS-ES-11 takes a training record, the closing of a deviation and the approval of a change at the web API only from an admin with their own password', async () => {
+    const p = (await req('POST', '/protocols', { name: 'Controlled protocol', body_md: 'v1' })).data;
+    who = 'mel';
+    const mel = (await req('GET', '/state')).data.user.id;
+    const dev = (await req('POST', '/deviations', { title: 'Seen at the API', root_cause: 'Known' })).data;
+    const chg = (await req('POST', '/changes', { protocol_id: p.id, title: 'Reword', reason: 'Clearer', proposed_body_md: 'v2' })).data;
+    expect((await req('POST', '/training', { user_id: mel, protocol_id: p.id, password: 'mels password' })).status).toBe(403);
+    expect((await req('POST', `/deviations/${dev.id}/close`, { password: 'mels password' })).status).toBe(403);
+    expect((await req('POST', `/changes/${chg.id}/approve`, { password: 'mels password' })).status).toBe(403);
+    expect((await req('POST', `/changes/${chg.id}/reject`, { note: 'no' })).status).toBe(403);
+    who = 'ada';
+    for (const [url, body] of [['/training', { user_id: mel, protocol_id: p.id }], [`/deviations/${dev.id}/close`, {}], [`/changes/${chg.id}/approve`, {}]] as const) {
+      expect((await req('POST', url, body)).status, url).toBe(400);
+      expect((await req('POST', url, { ...body, password: 'mels password' })).status, url).toBe(403);
+    }
+    expect(db.prepare(`SELECT count(*) n FROM signature WHERE entity IN ('training_record','deviation','change_request')`).get()).toEqual({ n: 0 });
+    const t = await req('POST', '/training', { user_id: mel, protocol_id: p.id, password: PW });
+    expect(t.data.signatures.map((g: any) => [g.signer_name, g.meaning])).toEqual([['Ada Admin', 'approval']]);
+    expect((await req('GET', '/training/matrix')).data.protocols.find((x: any) => x.id === p.id).trained).toEqual([mel]);
+    expect((await req('POST', `/deviations/${dev.id}/close`, { password: PW })).data.signatures).toHaveLength(1);
+    const approved = await req('POST', `/changes/${chg.id}/approve`, { password: PW });
+    expect(approved.data).toMatchObject({ status: 'approved', new_version: 2 });
+    expect((await req('GET', `/protocols/${p.id}`)).data.versions[0]).toMatchObject({ version: 2, body_md: 'v2' });
+    // the three rules are settings that only an admin can change, and a change is recorded
+    who = 'mel';
+    expect((await req('PUT', '/settings/security', { require_training: true })).status).toBe(403);
+    who = 'ada';
+    expect((await req('PUT', '/settings/security', { require_training: true })).data).toMatchObject({ require_training: true, require_change_control: false });
+    expect((await req('PUT', '/settings/security', { require_training: false })).data.require_training).toBe(false);
+    expect(db.prepare(`SELECT count(*) n FROM audit WHERE entity = 'settings' AND after LIKE '%require_training%'`).get()).toEqual({ n: 2 });
   });
 
   it('URS-ES-10 takes approvals and file signatures at the web API only with the right role and password, and shows them', async () => {

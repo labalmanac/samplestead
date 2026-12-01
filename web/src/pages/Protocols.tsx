@@ -48,10 +48,11 @@ export function ProtocolsPage({ id }: { id: number | 'new' | null }) {
               <div className="row">
                 <h2 className="grow" style={{ margin: 0 }}>{d.name}</h2>
                 <select aria-label="Version" value={shown.version} onChange={(e) => setVersion(Number(e.target.value))}>{d.versions.map((v: any) => <option key={v.id} value={v.version}>Version {v.version}, {String(v.created_at).slice(0, 10)}</option>)}</select>
+                <a className="btn" href={`#/changes/new?protocol=${d.id}`}>Ask for a change</a>
                 <button onClick={() => { setEdit({ name: d.name, body_md: d.versions[0].body_md, change_note: '' }); setMode('write'); }}>Edit as new version</button>
                 <button className="ghost" onClick={async () => { await attempt(() => api.patch(`/protocols/${d.id}`, { archived: !d.archived }), d.archived ? 'Restored' : 'Archived'); p.reload(); list.reload(); }}>{d.archived ? 'Restore' : 'Archive'}</button>
               </div>
-              <div className="muted small">By {shown.author ?? 'unknown'}{shown.change_note ? `. Change: ${shown.change_note}` : ''}{shown.version !== d.versions[0].version ? '. This is an older version.' : ''}</div>
+              <div className="muted small">By {shown.author ?? 'unknown'}{shown.change_note ? `. Change: ${shown.change_note}` : ''}{shown.version !== d.versions[0].version ? '. This is an older version.' : ''}{shown.retrain ? '. People have to be trained again from this version on.' : ''}</div>
               <div className="col" style={{ gap: 4 }}>
                 {approvals.length === 0 && <div className="notice">Version {shown.version} has not been approved.</div>}
                 {approvals.map((g) => <div key={g.id}><b>{g.signer_name}</b> <span className="badge plain">{MEANING[g.meaning] ?? g.meaning}</span> <span className="muted nowrap">{signedAt(g.signed_at)}</span>{g.comment && <div className="muted">{g.comment}</div>}</div>)}

@@ -33,6 +33,7 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-ES-08 | An attached file can be signed by its author, a reviewer or an approver. The signature is bound to that file's content and name, and is given once per person and meaning. |
 | URS-ES-09 | An admin can require that an entry follows only an approved protocol version. With the rule on, an unapproved version cannot be chosen, and an entry that follows one cannot be locked. |
 | URS-ES-10 | The web API takes an approval only from an admin and a file signature only with the signer's own password, and shows both with the protocol and the file. |
+| URS-ES-11 | The web API takes a training record, the closing of a deviation and the approval of a change only from an admin, with that admin's own password. The rules for training, change control and calibration are settings that only an admin can change, and a change is recorded. |
 
 ## Record integrity
 
@@ -49,6 +50,41 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-RI-09 | An upgrade that rebuilds the signature table keeps every signature unchanged and still write-protected. |
 | URS-RI-10 | A full backup holds the database, the attached files and the anchor proofs, with a fingerprint of each. A backup in which a file, the audit trail or a signed record no longer matches is reported, and is not restored. |
 | URS-RI-11 | A restore brings the audit trail back unchanged and adds one entry that records the restore. Sessions from before the backup do not work afterwards. A lab is never replaced unless that is asked for, and then it is moved aside, not deleted. |
+
+## Equipment
+
+| Id | Requirement |
+|---|---|
+| URS-EQ-01 | Each instrument has a log that cannot be changed or removed. Work logged against a calibration, verification or maintenance schedule moves its due date on by the interval and is recorded in the audit trail. Moving a due date by hand needs a reason. |
+| URS-EQ-02 | A failed calibration or verification takes the instrument out of service, and a change of status needs a reason. An instrument that is out of service cannot be named in an entry. An admin can also refuse instruments whose calibration is overdue. Entries that already name the instrument keep the link. |
+| URS-EQ-03 | The equipment an entry names is part of what its signature covers, and is write-protected in the database once the entry is locked. |
+
+## Training
+
+| Id | Requirement |
+|---|---|
+| URS-TR-01 | A training record is written only by an admin, by signature. It cannot be changed or removed. It can be withdrawn, once, with a reason that is recorded. |
+| URS-TR-02 | An admin can require that an entry that follows a protocol is written, locked and reviewed only by a person whose training on that protocol is current: not withdrawn, not run out, and on or after the version that last asked for retraining. |
+
+## Deviations and corrective actions
+
+| Id | Requirement |
+|---|---|
+| URS-DV-01 | A deviation is closed only by an admin's signature, and only once it has a root cause and no open action. Finishing or cancelling an action needs a written outcome. Every step is in the audit trail. |
+| URS-DV-02 | A closed deviation and its actions are write-protected in the database itself, the signature is bound to their content, and a deviation is never removed. |
+
+## Change control
+
+| Id | Requirement |
+|---|---|
+| URS-CC-01 | A change request for a protocol holds the reason, the impact and the proposed text. It is approved only by the signature of an admin other than the person who asked. Approval writes the proposed text as the next version, approved, in the same step. A rejection needs a reason, and a decided request cannot be changed. |
+| URS-CC-02 | An admin can require that a protocol version is written only by the approval of a change request. |
+
+## Instrument files
+
+| Id | Requirement |
+|---|---|
+| URS-IF-01 | An instrument file is attached to a draft entry unchanged, under its SHA-256, and its values are read into a result set that points at the entry, the file and the instrument. The import applies everything or nothing and is recorded in the audit trail. |
 
 ## Access control
 

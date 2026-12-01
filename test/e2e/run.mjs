@@ -332,6 +332,122 @@ await step('settings: back up now', async () => {
 await step('messages go away on their own', async () => { await new Promise((r) => setTimeout(r, 4500)); if (await page.$('.toast')) throw new Error('a message stayed on screen'); });
 
 
+/* equipment, training, deviations, change control and instrument files */
+// window.prompt asks for reasons and outcomes: answer with the text a step has queued
+const answers = [];
+page.on('dialog', (d) => { void (d.type() === 'prompt' ? d.accept(answers.shift() ?? 'Recorded by the browser test') : d.accept()); });
+const signIn = async (action) => {
+  await page.waitForSelector('.modal input[type=password]');
+  await page.type('.modal input[type=password]', 'samplestead-demo');
+  await clickText('.modal-foot button', action);
+};
+await step('today lists equipment that is due and the open actions', async () => {
+  await nav('/today', 'Equipment due');
+  await waitText('overdue since');
+  await waitText('Your actions');
+  await waitText('Changes waiting for a decision');
+  await shot('today-quality');
+});
+await step('equipment: log a calibration and the due date moves on', async () => {
+  await nav('/equipment', 'Pipette P200');
+  await shot('equipment');
+  await clickText('td a', 'Pipette P200');
+  await waitText('Gravimetric calibration');
+  if (!(await text()).includes('overdue since')) throw new Error('the overdue calibration is not flagged');
+  await clickText('button', 'Log');
+  await waitText('Add to the log');
+  await page.type('.modal input[placeholder="A person or a service provider"]', 'Pipette service');
+  await clickText('.modal-foot button', 'Add to the log');
+  await waitText('Logged');
+  await page.waitForFunction(() => !document.body.innerText.includes('overdue since'));
+  if (!(await text()).includes('Pipette service')) throw new Error('the log does not show the work');
+  await shot('equipment-detail');
+});
+await step('equipment: a status change asks for a reason', async () => {
+  answers.push('Display flickers');
+  await clickText('button', 'Take out of service');
+  await waitText('This instrument is out of service');
+  answers.push('Display replaced and checked');
+  await clickText('button', 'Return to service');
+  await page.waitForFunction(() => !document.body.innerText.includes('This instrument is out of service'));
+});
+await step('notebook: an instrument file becomes an attachment and a result set', async () => {
+  const id = await page.evaluate(() => fetch('/api/entries', { method: 'POST', headers: { 'x-samplestead': '1', 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Reader run from the browser test' }) }).then((r) => r.json()).then((e) => e.id));
+  await nav(`/notebook/${id}`, 'Equipment used');
+  await clickText('button', 'Add instrument file');
+  await waitText('Add an instrument file');
+  const file = path.join(dataDir, 'reader-export.csv');
+  fs.writeFileSync(file, ['Instrument: CLARIOstar', 'Gain: 3600', '', 'Luminescence,,,,', ',1,2,3,4', 'A,1200,1180,1215,40', 'B,900,880,910,38', 'C,410,395,420,41'].join('\n'));
+  await (await page.$('.modal input[type=file]')).uploadFile(file);
+  await waitText('12 values');
+  await waitText('Gain: 3600');
+  await page.evaluate(() => { const sel = [...document.querySelectorAll('.modal select')][0]; const opt = [...sel.options].find((o) => o.textContent.includes('Plate reader')); sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+  await shot('instrument-file', false);
+  await clickText('.modal-foot button', 'Attach and read');
+  await waitText('12 values read into');
+  await waitText('reader-export.csv');
+  await page.waitForFunction(() => [...document.querySelectorAll('.card')].some((c) => c.innerText.startsWith('Equipment used') && c.innerText.includes('Plate reader')));
+  if (!(await text()).includes('Results')) throw new Error('the result set is not listed with the entry');
+});
+await step('training: an admin records training by signing', async () => {
+  await nav('/training', 'Who is trained');
+  await shot('training');
+  await clickText('button', 'Record training');
+  await waitText('Record and sign');
+  await page.evaluate(() => {
+    const pick = (sel, t) => { const opt = [...sel.options].find((o) => o.textContent.includes(t)); sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); };
+    const [person, protocol] = document.querySelectorAll('.modal select');
+    pick(person, 'Maria Okafor'); pick(protocol, 'Passaging adherent cells');
+  });
+  await signIn('Record and sign');
+  await waitText('Training recorded');
+  await page.waitForFunction(() => [...document.querySelectorAll('tr')].some((r) => r.innerText.includes('Passaging adherent cells') && r.innerText.includes('trained')));
+});
+await step('deviations: actions are finished, then an admin closes by signing', async () => {
+  await nav('/deviations', 'DEV-0001');
+  await shot('deviations');
+  await clickText('td a', 'Pipette P200 used after its calibration date');
+  await waitText('Root cause');
+  if (await page.evaluate(() => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Close and sign'))) throw new Error('an admin has no way to close');
+  await page.evaluate(() => { const t = document.querySelectorAll('.main textarea')[1]; t.focus(); });
+  await page.keyboard.type('Nobody looked at the due dates. The pipette had no label.');
+  await clickText('button', 'Save');
+  await waitText('Saved');
+  await waitText('2 actions are still open');
+  for (const outcome of ['Calibrated, within tolerance. Dilutions stand.', 'Agreed at the Monday meeting.']) {
+    answers.push(outcome);
+    await clickText('button', 'Finish');
+    await waitText(outcome);
+  }
+  await shot('deviation-detail');
+  await clickText('button', 'Close and sign');
+  await signIn('Close and sign');
+  await waitText('Closed and signed');
+  await page.waitForFunction(() => !document.querySelector('.main textarea'));
+  if (!(await text()).includes('Approver')) throw new Error('the closing signature is not shown');
+});
+await step('change control: approving a change writes the new protocol version', async () => {
+  await nav('/changes', 'CHG-0001');
+  await clickText('td a', 'Count cells before seeding');
+  await waitText('Why');
+  await shot('change-request');
+  await clickText('button', 'Approve and sign');
+  await signIn('Approve and sign');
+  await waitText('Approved. The new version is written');
+  await waitText('Written as');
+  await nav('/protocols', 'Thawing cryopreserved cells');
+  await clickText('.loc-tree a', 'Thawing cryopreserved cells');
+  await waitText('CHG-0001: Count cells before seeding');
+  await waitText('trypan blue');
+});
+await step('settings: the three rules are offered to an admin', async () => {
+  await nav('/settings', 'Language model');
+  await clickText('.tabs button', 'People');
+  await waitText('A protocol changes only through a change request');
+  await waitText('current training on it');
+  await waitText('calibration is not overdue');
+});
+
 await step('signed-out requests are refused', async () => {
   await page.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'x-samplestead': '1', 'content-type': 'application/json' }, body: '{}' }));
   const s = await page.evaluate(() => fetch('/api/samples').then((r) => r.status));

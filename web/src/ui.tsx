@@ -20,6 +20,9 @@ export const href = {
   protocol: (id: string | number) => `#/protocols/${id}`,
   result_set: (id: string | number) => `#/results/${id}`,
   location: (id: string | number) => `#/storage/${id}`,
+  equipment: (id: string | number) => `#/equipment/${id}`,
+  deviation: (id: string | number) => `#/deviations/${id}`,
+  change: (id: string | number) => `#/changes/${id}`,
 };
 
 /* ───────── data loading ───────── */

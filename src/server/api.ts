@@ -27,6 +27,7 @@ import { applyResultImport, applySampleImport, buildResultRows, planSampleImport
 import { HttpFetch, SsoError, beginSignIn, describeOidc, discover, finishSignIn, loadOidc, saveOidc } from './oidc.js';
 import { buildOpenApi, renderDocs } from './openapi.js';
 import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, approveProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry, verifyAttachments } from './notebook.js';
+import { labToday, registerLabRoutes } from './labroutes.js';
 import { QueryRunner } from './queryrunner.js';
 import { createResultSet, deleteResultSet, getResultSet, listResultSets } from './results.js';
 import { aliquot, boxContents, createLocation, createSample, createType, findSampleByCode, freeSlots, lineage, listLocations, listSamples, listTypes, moveSamples, sampleDetail, updateLocation, updateSample, updateType } from './samples.js';
@@ -302,7 +303,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   api.get('/samples/:id/lineage', (c) => c.json(lineage(db, num(c.req.param('id')))));
   api.get('/history/:entity/:id', (c) => {
     const entity = c.req.param('entity');
-    if (!['sample', 'entry', 'protocol', 'location', 'sample_type', 'result_set', 'dashboard', 'order'].includes(entity)) throw bad('Unknown record kind');
+    if (!['sample', 'entry', 'protocol', 'location', 'sample_type', 'result_set', 'dashboard', 'order', 'equipment', 'training_record', 'deviation', 'change_request'].includes(entity)) throw bad('Unknown record kind');
     return c.json(history(db, entity, num(c.req.param('id'))));
   });
 
@@ -327,7 +328,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   api.delete('/templates/:id', (c) => { deleteTemplate(c.get('ctx'), num(c.req.param('id'))); return c.json({ ok: true }); });
 
   /* today, and the order list */
-  api.get('/today', (c) => c.json(today(db, c.get('user').id)));
+  api.get('/today', (c) => c.json({ ...today(db, c.get('user').id), ...labToday(db, c.get('user')) }));
   api.get('/orders', (c) => c.json(listOrders(db, c.req.query('status') || undefined)));
   api.post('/orders', async (c) => c.json(requestOrder(c.get('ctx'), await body(c))));
   api.patch('/orders/:id', async (c) => c.json(setOrderStatus(c.get('ctx'), num(c.req.param('id')), String((await body(c)).status ?? '') as 'ordered')));
@@ -636,6 +637,8 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const turn = await session.send({ user: 'Reply with the single word: ready' });
     return c.json({ ok: true, label: client.label, local: client.local, reply: turn.text.slice(0, 80), ms: Date.now() - t0 });
   });
+
+  registerLabRoutes(api, { db, num, body });
 
   api.all('*', () => { throw new AppError(404, 'Not found'); });
   app.route('/api', api);

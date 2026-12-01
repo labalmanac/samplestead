@@ -27,7 +27,7 @@ docker run -d --name samplestead --restart unless-stopped \
   ghcr.io/labalmanac/samplestead:latest
 ```
 
-The image is published for `amd64` and `arm64` with each release, as `:latest` and as the version number (`:0.6.0`). Pin the version number for a lab you rely on, and upgrade on purpose. If no image is published for the version you want, `docker compose up -d --build` builds it from the repository.
+The image is published for `amd64` and `arm64` with each release, as `:latest` and as the version number (`:0.7.0`). Pin the version number for a lab you rely on, and upgrade on purpose. If no image is published for the version you want, `docker compose up -d --build` builds it from the repository.
 
 ## Commands in the container
 

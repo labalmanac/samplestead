@@ -1,19 +1,22 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/api.js';
-import { verifyAudit } from '../src/server/audit.js';
+import { audit, verifyAudit } from '../src/server/audit.js';
 import { login, userFromToken } from '../src/server/auth.js';
 import { BackupManifest, describeReport, listBackupArchives, pruneBackupArchives, restoreBackupArchive, verifyBackupArchive, writeBackupArchive } from '../src/server/backup.js';
-import { DB, SCHEMA_VERSION, openDb } from '../src/server/db.js';
+import { DB, SCHEMA_VERSION, migrate, openDb } from '../src/server/db.js';
 import { addAttachment, readAttachment, verifyAttachments } from '../src/server/notebook.js';
 import { QueryRunner } from '../src/server/queryrunner.js';
 import { DEMO_PASSWORD, DEMO_USER, seedDemo } from '../src/server/seed.js';
 import { verifySignatures } from '../src/server/signatures.js';
 import { TarWriter, readTar, writeEntry } from '../src/server/tar.js';
+
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
 let lab: { db: DB; dataDir: string; runner: QueryRunner };
 let work: string, good: string, manifest: BackupManifest, token: string;
@@ -236,19 +239,25 @@ describe('a restore', () => {
   });
 
   it('brings a backup of an earlier release up to this one', () => {
-    const old = repack(good, (dir, m) => {
-      const db = openDb(path.join(dir, 'lab.db'));
-      db.exec(`DROP TABLE auth_identity; PRAGMA user_version = ${SCHEMA_VERSION - 1}; PRAGMA wal_checkpoint(TRUNCATE)`);
-      db.close();
-      for (const x of ['-wal', '-shm']) fs.rmSync(path.join(dir, `lab.db${x}`), { force: true });
-      m.schema_version = SCHEMA_VERSION - 1;
-    }, { fixManifest: true });
+    // a lab as release 0.5.0 left it: schema 5, before single sign-on and the lab workflow records
+    const dir = fresh('earlier');
+    fs.mkdirSync(dir, { recursive: true });
+    const before = new DatabaseSync(path.join(dir, 'lab.db'));
+    migrate(before, 5);
+    before.exec(`INSERT INTO auth_user (username, display_name, role, pw_hash, created_at) VALUES ('old', 'Old Hand', 'admin', 'x', 'x');
+      INSERT INTO entry (title, entry_date, body_md, created_at, updated_at) VALUES ('Written in 0.5.0', '2026-11-30', 'text', 'x', 'x')`);
+    audit({ db: before, actor: { id: 1, name: 'Old Hand' }, via: 'user', dataDir: dir }, 'create', 'entry', 1, null, { title: 'Written in 0.5.0' });
+    const old = path.join(work, 'earlier.tar');
+    expect(writeBackupArchive(before, dir, old).schema_version).toBe(5);
+    before.close();
     expect(verifyBackupArchive(old).problems).toEqual([]);
     const target = fresh('upgraded');
     restoreBackupArchive(old, target);
     const db = openDb(path.join(target, 'lab.db'));
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
     expect(db.prepare('SELECT count(*) n FROM auth_identity').get()).toEqual({ n: 0 });
+    expect(db.prepare('SELECT count(*) n FROM equipment').get()).toEqual({ n: 0 });
+    expect(db.prepare('SELECT title FROM entry').all()).toEqual([{ title: 'Written in 0.5.0' }]);
     expect(verifyAudit(db).ok).toBe(true);
     db.close();
   });

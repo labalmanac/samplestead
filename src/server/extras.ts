@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Ctx, audit } from './audit.js';
 import { AppError, DB, all, bad, get, notFound, now, run, tx } from './db.js';
 import { authorizeSignature, writeSignature } from './signatures.js';
+import { checkTrainingForEntry } from './training.js';
 import { Sample, createSample, freeSlots, getLocation, getSampleRow, moveSamples, updateSample } from './samples.js';
 
 /* ───────────────────────── use and thaw log ───────────────────────── */
@@ -156,8 +157,9 @@ export function reviewEntry(ctx: Ctx, entryId: number, sign: { password: unknown
   if (ctx.actor.id == null) throw new AppError(403, 'Only a signed-in person can review an entry');
   const comment = sign?.comment;
   const check = () => {
-    const e = get<{ status: string; created_by: number | null }>(ctx.db, 'SELECT status, created_by FROM entry WHERE id = ?', entryId);
+    const e = get<{ status: string; created_by: number | null; protocol_version_id: number | null }>(ctx.db, 'SELECT status, created_by, protocol_version_id FROM entry WHERE id = ?', entryId);
     if (!e) throw notFound('Entry');
+    checkTrainingForEntry(ctx, e.protocol_version_id, 'review an entry that follows it');
     if (e.status !== 'locked') throw bad('Only a locked entry can be reviewed. Ask the author to lock it first');
     if (e.created_by === ctx.actor.id) throw bad('You wrote this entry, so someone else has to review it');
     if (get(ctx.db, 'SELECT 1 FROM entry_review WHERE entry_id = ? AND reviewer_id = ?', entryId, ctx.actor.id)) throw bad('You have already reviewed this entry');
@@ -194,7 +196,7 @@ export function today(db: DB, userId: number) {
       WHERE e.status = 'locked' AND e.created_by != ? AND e.locked_at >= date('now', '-30 days') AND NOT EXISTS (SELECT 1 FROM entry_review r WHERE r.entry_id = e.id) ORDER BY e.locked_at DESC LIMIT 20`, userId),
     proposals: get<{ n: number }>(db, `SELECT count(*) n FROM app_proposal WHERE user_id = ? AND status = 'pending'`, userId)!.n,
     open_orders: all(db, `SELECT id, name, status, quantity, unit FROM order_item WHERE status IN ('requested','ordered') ORDER BY id DESC LIMIT 20`),
-    recent: all(db, `SELECT id, at, actor_name, action, entity, entity_id, via FROM audit WHERE entity IN ('sample','entry','protocol','result_set','order') ORDER BY id DESC LIMIT 15`),
+    recent: all(db, `SELECT id, at, actor_name, action, entity, entity_id, via FROM audit WHERE entity IN ('sample','entry','protocol','result_set','order','equipment','deviation','change_request') ORDER BY id DESC LIMIT 15`),
   };
 }
 

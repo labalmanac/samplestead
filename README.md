@@ -85,7 +85,7 @@ See [Docker](docs/admin/docker.md) for HTTPS, settings and upgrades.
 
 | Area | What you can do |
 |---|---|
-| **Today** | The landing page: what is expired, expiring or running low, your open drafts, entries waiting for a reviewer, open orders and recent activity. |
+| **Today** | The landing page: what is expired, expiring or running low, equipment that is due for calibration or maintenance, your open actions, training that runs out soon, your open drafts, entries waiting for a reviewer, open orders and recent activity. |
 | **Samples** | Your own sample types with typed fields. Automatic codes (`CL-0001`). Parent and child links for aliquots and derived material. Status, quantity, lot, expiry. Bulk status changes, CSV and Excel export, QR labels. A use log per sample: amounts taken (deducted from the quantity), freeze-thaw cycles and notes. |
 | **Scan** | Scan labels with a handheld scanner or the camera, or paste a list of codes. Then move the whole list into a box, set a status, record a thaw, print labels or start an entry with those samples. |
 | **Storage** | A tree of rooms, freezers, racks and boxes. Boxes have a grid. One sample per slot, enforced by the database. Move a vial by clicking it and then an empty slot. |
@@ -93,6 +93,11 @@ See [Docker](docs/admin/docker.md) for HTTPS, settings and upgrades.
 | **Orders** | A shared order list. Anyone requests an item, or presses "Order more" on a low reagent. Receiving a delivery books it in as a new lot. |
 | **Notebook** | Markdown entries with a date, linked samples, the exact protocol version followed, and attachments. Templates for recurring entries. Paste or drop an image and it sits in the text. Locking an entry is one-way and is an electronic signature: you give your password again, and your name, the time and the meaning are kept with the entry. A second person can then sign it as reviewed. Entries print cleanly, signatures included. An attached file, such as a report or a certificate, can be signed on its own as author, reviewer or approver. |
 | **Protocols** | Every edit is a new version. Old entries keep pointing at the version they used. An admin approves a version by signing it, and a lab can require that entries follow approved versions only. |
+| **Equipment** | A record per instrument with schedules for calibration, verification and maintenance, and a log that can only grow. Logging the work moves the due date on. A failed calibration takes the instrument out of service, and an entry names the equipment it used. |
+| **Training** | Who is trained on which protocol, signed by the admin who recorded it, with an expiry date. Training carries over to new versions until a change asks for retraining. A lab can require current training to write, lock or review an entry that follows a protocol. |
+| **Deviations** | What did not go as the procedure says, pointed at the entry, instrument, protocol or sample it concerns, with corrective and preventive actions that have an owner and a due date. An admin closes a deviation by signing, and a closed one cannot be changed. |
+| **Change control** | A change request proposes the next text of a protocol with the reason and the impact. An admin other than the person who asked approves it by signing, which writes the new version. A lab can make this the only way to change a protocol. |
+| **Instrument files** | On a notebook entry, "Add instrument file" attaches a plate reader export as the instrument wrote it and reads every plate grid in it into a result set that points back at the entry, the file and the instrument. |
 | **Results** | Import a table of measurements or the raw grid from a plate reader. Results link to samples by code. Each result set gets a plate map and, where there are doses, a fitted curve. |
 | **Import** | A wizard for spreadsheets: it proposes a sample type and a column mapping, checks every row, and imports all rows or none. |
 | **Ask** | Questions in plain words, answered with views. Changes are proposed, never made, until you confirm. |
@@ -112,6 +117,7 @@ See [Docker](docs/admin/docker.md) for HTTPS, settings and upgrades.
 | ![Storage: a box grid](docs/img/storage.png) | ![The import wizard](docs/img/import.png) |
 | ![Today: what needs attention](docs/img/today.png) | ![Scan a list of samples and act on all of them](docs/img/scan.png) |
 | ![The order list](docs/img/orders.png) | ![Writing a view by hand](docs/img/view-editor.png) |
+| ![Equipment with calibration and maintenance due dates](docs/img/equipment.png) | ![Who is trained on which protocol](docs/img/training.png) |
 
 ## The assistant
 

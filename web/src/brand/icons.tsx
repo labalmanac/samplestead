@@ -19,6 +19,10 @@ const PATHS = {
   import: 'M8 2v7.5M5 6.5l3 3 3-3M2.5 10.5v3h11v-3',
   types: 'M2.5 3.5h7l4 4.5-4 4.5h-7zM5 7.25h1.5v1.5H5z',
   audit: 'M2.5 2.5h4v4h-4zM9.5 9.5h4v4h-4zM6.5 4.5h5v5',
+  equipment: 'M2.5 4.5h11v9h-11zM5 4.5v-2h6v2M5 8h6M8 8v3',
+  training: 'M2.5 3.5h11v7h-11zM8 10.5v3M5.5 13.5h5M5 7l2 1.5 4-3',
+  deviations: 'M2.5 13.5h11M4.5 13.5v-9h7l-2 2.5 2 2.5h-7',
+  changes: 'M2.5 5.5h9M8.5 2.5l3 3-3 3M13.5 10.5h-9M7.5 7.5l-3 3 3 3',
   settings: 'M2.5 4.5H5M7.5 4.5h6M5 3h2.5v3H5zM2.5 11.5H9M11.5 11.5h2M9 10h2.5v3H9z',
   // actions and signs
   close: 'M4 4l8 8M12 4l-8 8',

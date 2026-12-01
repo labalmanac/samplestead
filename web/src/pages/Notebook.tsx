@@ -71,6 +71,56 @@ export function SignDialog({ title, lead, name, meaning, meanings, what = 'entry
   );
 }
 
+interface Instrument { id: number; code: string; name: string; status: string; calibration_due: string | null }
+interface FilePreview { kind: string; reads: { label: string; wells: number }[]; meta: [string, string][]; analytes: string[]; row_count: number; with_sample: number; errors: string[] }
+
+/** Take a file an instrument wrote into the entry: the raw file is attached, and its numbers become a result set. */
+function InstrumentFileDialog({ entryId, instruments, onClose, onDone }: { entryId: number; instruments: Instrument[]; onClose: () => void; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [layout, setLayout] = useState<File | null>(null);
+  const [f, setF] = useState({ equipment_id: '', name: '', assay: '', analyte: '', unit: '' });
+  const [preview, setPreview] = useState<FilePreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fields = (dry: boolean) => ({ file, layout, ...f, ...(dry ? { dry_run: '1' } : {}) });
+  useEffect(() => {
+    if (!file) { setPreview(null); return; }
+    let dead = false;
+    api.form<FilePreview>(`/entries/${entryId}/instrument-file`, fields(true)).then((p) => { if (!dead) setPreview(p); }).catch((e) => { if (!dead) { setPreview(null); toastError(e); } });
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, layout, f.analyte, entryId]);
+  const close = useCallback(onClose, []);
+  const run = async () => {
+    setBusy(true);
+    const r = await attempt(() => api.form(`/entries/${entryId}/instrument-file`, fields(false)));
+    setBusy(false);
+    if (r) { toast(`${r.result_set.row_count} values read into "${r.result_set.name}"`); onDone(); }
+  };
+  return (
+    <Modal title="Add an instrument file" onClose={close} footer={<><button onClick={close}>Cancel</button><button className="primary" disabled={!file || !preview || preview.errors.length > 0 || busy} onClick={() => void run()}>Attach and read</button></>}>
+      <p className="muted" style={{ marginTop: 0 }}>The file is attached to this entry as the instrument wrote it, and the numbers in it become a result set that points back at the entry, the file and the instrument. Plate reader exports with one or more plate grids are read as they are.</p>
+      <div className="form-grid">
+        <Field label="Instrument file *" wide><input type="file" accept=".csv,.tsv,.txt,.xlsx" onChange={(ev) => setFile(ev.target.files?.[0] ?? null)} /></Field>
+        <Field label="Instrument"><select value={f.equipment_id} onChange={(ev) => setF({ ...f, equipment_id: ev.target.value })}><option value="">Not recorded</option>{instruments.map((x) => <option key={x.id} value={x.id} disabled={x.status !== 'in_service'}>{x.code} {x.name}</option>)}</select></Field>
+        <Field label="Name of the result set"><input value={f.name} placeholder="The file name" onChange={(ev) => setF({ ...f, name: ev.target.value })} /></Field>
+        <Field label="Assay"><input value={f.assay} onChange={(ev) => setF({ ...f, assay: ev.target.value })} /></Field>
+        <Field label="What was measured" hint="Left empty, the label in the file is used"><input value={f.analyte} placeholder="Luminescence" onChange={(ev) => setF({ ...f, analyte: ev.target.value })} /></Field>
+        <Field label="Unit"><input value={f.unit} placeholder="RLU" onChange={(ev) => setF({ ...f, unit: ev.target.value })} /></Field>
+        <Field label="Plate layout (optional)" wide hint="A table with a well column and sample, compound or dose columns"><input type="file" accept=".csv,.tsv,.txt,.xlsx" onChange={(ev) => setLayout(ev.target.files?.[0] ?? null)} /></Field>
+      </div>
+      {preview && (
+        <div className={`notice${preview.errors.length ? ' error' : ''}`} style={{ marginTop: 12 }}>
+          {preview.errors.length ? preview.errors.slice(0, 5).join('. ') : <>
+            <b>{preview.row_count} values</b> found{preview.kind === 'plate' ? ` in ${preview.reads.length} plate ${preview.reads.length === 1 ? 'read' : 'reads'}` : ' in a table'}: {preview.analytes.join(', ')}.
+            {layout ? ` ${preview.with_sample} of them are matched to a sample.` : ''}
+            {preview.meta.length > 0 && <div className="small muted">{preview.meta.slice(0, 6).map(([k, v]) => `${k}: ${v}`).join(' · ')}</div>}
+          </>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export function NotebookPage() {
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
@@ -112,18 +162,20 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
   const [signing, setSigning] = useState<'lock' | 'review' | null>(null);
   const entry = useLoad<any>(() => (id ? api.get(`/entries/${id}`) : Promise.resolve(null)), [id]);
   const protocols = useLoad<{ id: number; name: string; latest_version: number; latest_version_id: number; archived: number; latest_approved: number; approved_version_id: number | null; approved_version: number | null }[]>(() => api.get('/protocols'), []);
-  const [f, setF] = useState<{ title: string; entry_date: string; body_md: string; protocol_version_id: number | null; samples: { id: number; code: string; name: string }[] } | null>(null);
+  const [f, setF] = useState<{ title: string; entry_date: string; body_md: string; protocol_version_id: number | null; samples: { id: number; code: string; name: string }[]; equipment: Instrument[] } | null>(null);
+  const instruments = useLoad<Instrument[]>(() => api.get('/equipment'), []);
+  const [instrumentFile, setInstrumentFile] = useState(false);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [tab, setTab] = useState<'files' | 'history'>('files');
   const [dirty, setDirty] = useState(false);
   const history = useLoad<any[]>(() => (id && tab === 'history' ? api.get(`/history/entry/${id}`) : Promise.resolve([])), [id, tab, entry.data?.updated_at]);
   useEffect(() => {
     if (id == null) {
-      setF({ title: '', entry_date: today(), body_md: '', protocol_version_id: null, samples: [] });
+      setF({ title: '', entry_date: today(), body_md: '', protocol_version_id: null, samples: [], equipment: [] });
       const ids = (sampleId ?? '').split(',').filter((x) => /^\d+$/.test(x));
       if (ids.length) api.get(`/samples?ids=${ids.join(',')}&limit=500&sort=code:asc`).then((r) => setF((x) => (x ? { ...x, samples: r.rows.map((s: any) => ({ id: s.id, code: s.code, name: s.name })) } : x))).catch(() => undefined);
       if (templateId) api.get<Template[]>('/templates').then((ts) => { const t = ts.find((x) => String(x.id) === templateId); if (t) setF((x) => (x ? { ...x, body_md: t.body_md, title: x.title || t.name } : x)); }).catch(() => undefined);
-    } else if (entry.data) { const e = entry.data; setF({ title: e.title, entry_date: e.entry_date, body_md: e.body_md, protocol_version_id: e.protocol_version_id, samples: e.samples }); setDirty(false); }
+    } else if (entry.data) { const e = entry.data; setF({ title: e.title, entry_date: e.entry_date, body_md: e.body_md, protocol_version_id: e.protocol_version_id, samples: e.samples, equipment: e.equipment ?? [] }); setDirty(false); }
   }, [id, entry.data, sampleId, templateId]);
   useEffect(() => { const on = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); }; window.addEventListener('beforeunload', on); return () => window.removeEventListener('beforeunload', on); }, [dirty]);
   if (!f || (id && !entry.data)) return <Loading what={entry} />;
@@ -131,7 +183,7 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
   const locked = e?.status === 'locked';
   const upd = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setDirty(true); };
   const save = async () => {
-    const body = { title: f.title, entry_date: f.entry_date, body_md: f.body_md, protocol_version_id: f.protocol_version_id, sample_ids: f.samples.map((s) => s.id) };
+    const body = { title: f.title, entry_date: f.entry_date, body_md: f.body_md, protocol_version_id: f.protocol_version_id, sample_ids: f.samples.map((s) => s.id), equipment_ids: f.equipment.map((x) => x.id) };
     const r = await attempt(() => (id ? api.patch(`/entries/${id}`, body) : api.post('/entries', body)), 'Saved');
     if (r) { setDirty(false); if (!id) go(`/notebook/${r.id}`); else entry.set(r); }
   };
@@ -189,6 +241,7 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
         {f.body_md.trim() && <button onClick={() => void saveTemplate()}>Save as template</button>}
         {id && <button onClick={() => window.print()}>Print</button>}
         {id && <a className="btn" href={`#/import/results?entry=${id}`}>Import results</a>}
+        {id && !locked && <button disabled={dirty} title={dirty ? 'Save the entry first' : undefined} onClick={() => setInstrumentFile(true)}>Add instrument file</button>}
         {id && <button onClick={lock}>Lock</button>}
         <button className="primary" disabled={!f.title.trim()} onClick={() => void save()}>Save</button>
       </>}>
@@ -252,6 +305,18 @@ export function EntryPage({ id, sampleId, templateId }: { id: number | null; sam
             {f.samples.map((s) => <div key={s.id} className="row"><a className="code" href={href.sample(s.code)}>{s.code}</a><span className="grow">{s.name}</span>{!locked && <button className="ghost sm" aria-label={`Remove ${s.code}`} onClick={() => upd({ samples: f.samples.filter((x) => x.id !== s.id) })}><Icon name="close" /></button>}</div>)}
             {!locked && <SampleSearch exclude={f.samples.map((s) => s.id)} onPick={(s) => upd({ samples: [...f.samples, s] })} />}
           </div>
+          <div className="card col" style={{ gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Equipment used</h2>
+            {f.equipment.length === 0 && <div className="muted">None named.</div>}
+            {f.equipment.map((x) => <div key={x.id} className="row"><a className="code" href={href.equipment(x.id)}>{x.code}</a><span className="grow">{x.name}</span>{x.calibration_due && x.calibration_due < f.entry_date && <span className="badge expired">calibration overdue</span>}{!locked && <button className="ghost sm" aria-label={`Remove ${x.code}`} onClick={() => upd({ equipment: f.equipment.filter((y) => y.id !== x.id) })}><Icon name="close" /></button>}</div>)}
+            {!locked && (
+              <select aria-label="Add equipment" value="" onChange={(ev) => { const x = instruments.data?.find((y) => String(y.id) === ev.target.value); if (x) upd({ equipment: [...f.equipment, x] }); }}>
+                <option value="">Add equipment</option>
+                {instruments.data?.filter((x) => !f.equipment.some((y) => y.id === x.id)).map((x) => <option key={x.id} value={x.id} disabled={x.status !== 'in_service'}>{x.code} {x.name}{x.status !== 'in_service' ? ' (out of service)' : ''}</option>)}
+              </select>
+            )}
+          </div>
+          {instrumentFile && id && <InstrumentFileDialog entryId={id} instruments={instruments.data ?? []} onClose={() => setInstrumentFile(false)} onDone={() => { setInstrumentFile(false); entry.reload(); }} />}
           {usedProtocol && (
             <div className="card">
               <h2>Protocol: <a href={href.protocol(usedProtocol.protocol_id)}>{usedProtocol.name ?? 'open'}</a></h2>

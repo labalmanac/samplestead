@@ -156,21 +156,35 @@ export function confirmPassword(db: DB, userId: number | null, password: unknown
 }
 
 /* security settings an admin can change */
-export interface SecuritySettings { session_idle_minutes: number; require_approved_protocols: boolean }
+export interface SecuritySettings {
+  session_idle_minutes: number; require_approved_protocols: boolean;
+  /** a protocol changes only through an approved change request */
+  require_change_control: boolean;
+  /** an entry that follows a protocol is written, locked and reviewed only by people trained on it */
+  require_training: boolean;
+  /** an entry names only equipment that is in service and not overdue for calibration */
+  require_equipment_in_calibration: boolean;
+}
+const RULES = ['require_approved_protocols', 'require_change_control', 'require_training', 'require_equipment_in_calibration'] as const;
 export const MAX_IDLE_MINUTES = 30 * 24 * 60;
 export function loadSecurity(db: DB): SecuritySettings {
   const s = getSetting<Partial<SecuritySettings>>(db, 'security', {});
   const idle = Number(s.session_idle_minutes);
-  return { session_idle_minutes: Number.isInteger(idle) && idle > 0 ? Math.min(idle, MAX_IDLE_MINUTES) : 0, require_approved_protocols: s.require_approved_protocols === true };
+  return {
+    session_idle_minutes: Number.isInteger(idle) && idle > 0 ? Math.min(idle, MAX_IDLE_MINUTES) : 0,
+    require_approved_protocols: s.require_approved_protocols === true, require_change_control: s.require_change_control === true,
+    require_training: s.require_training === true, require_equipment_in_calibration: s.require_equipment_in_calibration === true,
+  };
 }
 export function saveSecurity(ctx: Ctx, input: Partial<SecuritySettings>): SecuritySettings {
   return tx(ctx.db, () => {
     const before = loadSecurity(ctx.db);
     const idle = Number(input.session_idle_minutes ?? before.session_idle_minutes);
     if (!Number.isInteger(idle) || idle < 0 || idle > MAX_IDLE_MINUTES) throw bad(`The idle time must be a whole number of minutes between 0 and ${MAX_IDLE_MINUTES}`);
-    const approved = input.require_approved_protocols ?? before.require_approved_protocols;
-    if (typeof approved !== 'boolean') throw bad('The protocol approval setting must be on or off');
-    setSetting(ctx.db, 'security', { session_idle_minutes: idle, require_approved_protocols: approved });
+    const rules = Object.fromEntries(RULES.map((k) => [k, input[k] ?? before[k]]));
+    if (typeof rules.require_approved_protocols !== 'boolean') throw bad('The protocol approval setting must be on or off');
+    for (const k of RULES) if (typeof rules[k] !== 'boolean') throw bad('A rule must be on or off');
+    setSetting(ctx.db, 'security', { session_idle_minutes: idle, ...rules });
     const after = loadSecurity(ctx.db);
     audit(ctx, 'update', 'settings', null, { security: before }, { security: after });
     return after;

@@ -19,6 +19,15 @@ export const api = {
   get: <T = any>(url: string): Promise<T> => fetch(`/api${url}`, { credentials: 'same-origin' }).then(parse),
   send: <T = any>(method: string, url: string, body?: unknown): Promise<T> =>
     fetch(`/api${url}`, { method, credentials: 'same-origin', headers: { ...HEAD, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then(parse),
+  /** A change that carries the reason for it. The reason is stored with the entry in the history. */
+  sendWithReason: <T = any>(method: string, url: string, body: unknown, reason: string): Promise<T> =>
+    fetch(`/api${url}`, { method, credentials: 'same-origin', headers: { ...HEAD, 'content-type': 'application/json', 'x-change-reason': encodeURIComponent(reason) }, body: JSON.stringify(body ?? {}) }).then(parse),
+  /** Send a form with files and plain fields. */
+  form: <T = any>(url: string, fields: Record<string, string | File | null | undefined>): Promise<T> => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) if (v != null && v !== '') form.append(k, v);
+    return fetch(`/api${url}`, { method: 'POST', credentials: 'same-origin', headers: HEAD, body: form }).then(parse);
+  },
   post: <T = any>(url: string, body?: unknown) => api.send<T>('POST', url, body),
   patch: <T = any>(url: string, body?: unknown) => api.send<T>('PATCH', url, body),
   put: <T = any>(url: string, body?: unknown) => api.send<T>('PUT', url, body),
