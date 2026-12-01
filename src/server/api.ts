@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { Context, Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
@@ -15,12 +16,16 @@ import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LLM, LlmClient, LlmConfig, LlmError, O
 import { confirmProposal, getProposal, listProposals, rejectProposal } from './agent/proposals.js';
 import { Fetch, anchorNow, anchorProof, listAnchors, loadAnchoring, proofName, saveAnchoring, verifyAnchors } from './anchor.js';
 import { Ctx, audit, auditTable, cleanReason, history, listAudit, verifyAudit } from './audit.js';
-import { User, confirmPassword, createUser, getSetting, listUsers, loadSecurity, login, logout, saveSecurity, setSetting, updateUser, userCount, userFromToken } from './auth.js';
+import { User, confirmPassword, createUser, getSetting, hasPassword, listUsers, loadSecurity, login, logout, saveSecurity, sessionAgeMs, setSetting, updateUser, userCount, userFromToken } from './auth.js';
+import { backupArchiveName, writeBackupArchive } from './backup.js';
+import { exportCrateZip } from './crate.js';
 import { createDashboard, deleteDashboard, getDashboard, listDashboards, pinView, renameDashboard, reorderViews, unpinView, updatePin } from './dashboards.js';
 import { AppError, DB, all, bad, get, notFound } from './db.js';
 import { deleteTemplate, listBackups, listEvents, listOrders, listReviews, listTemplates, makeBackup, placeSamples, receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus, today } from './extras.js';
 import { exportEln, exportJson, samplesTable } from './exporters.js';
 import { applyResultImport, applySampleImport, buildResultRows, planSampleImport, suggestResultMapping } from './importers.js';
+import { HttpFetch, SsoError, beginSignIn, describeOidc, discover, finishSignIn, loadOidc, saveOidc } from './oidc.js';
+import { buildOpenApi, renderDocs } from './openapi.js';
 import { MAX_ATTACHMENT, addAttachment, addProtocolVersion, approveProtocolVersion, archiveProtocol, createEntry, createProtocol, getEntry, getProtocol, listEntries, listProtocols, lockEntry, readAttachment, updateEntry, verifyAttachments } from './notebook.js';
 import { QueryRunner } from './queryrunner.js';
 import { createResultSet, deleteResultSet, getResultSet, listResultSets } from './results.js';
@@ -50,10 +55,15 @@ export interface AppDeps {
   secureCookies?: boolean;
   /** tests stand in for the timestamping services here */
   anchorFetch?: Fetch;
+  /** tests stand in for the identity provider here */
+  ssoFetch?: HttpFetch;
 }
 
 type Env = { Variables: { user: User; ctx: Ctx } };
 const COOKIE = 'samplestead_session';
+const SSO_COOKIE = 'samplestead_sso';
+/** a first password can be set without the old one only this soon after a single sign-on */
+const FRESH_SESSION_MS = 10 * 60_000;
 const SAFE_INLINE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain', 'text/csv']);
 
 interface Upload { id: string; userId: number; filename: string; mime: string; bytes: Buffer; table: Table; grid: string[][] | null; sheets?: string[]; at: number }
@@ -127,8 +137,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
   /* ───────── public: state, first-run setup, sign-in ───────── */
   api.get('/state', (c) => {
     const user = userFromToken(db, getCookie(c, COOKIE));
-    return c.json({ version: VERSION, setup_needed: userCount(db) === 0, user, llm: user ? llmState() : null });
+    const sso = loadOidc(db);
+    return c.json({ version: VERSION, setup_needed: userCount(db) === 0, user: user && { ...user, has_password: hasPassword(db, user.id) }, llm: user ? llmState() : null, sso: sso.enabled ? { label: sso.label } : null });
   });
+  /* for container health checks and load balancers: the server answers and can read its database */
+  api.get('/health', (c) => { get(db, 'SELECT 1'); return c.json({ ok: true, version: VERSION }); });
+  /* the API described for machines and for people */
+  api.get('/openapi.json', (c) => c.json(buildOpenApi(app.routes)));
+  api.get('/docs', (c) => c.html(renderDocs(app.routes)));
   const startSession = (c: Context, username: string, password: string) => {
     const { token, user } = login(db, username, password);
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 30 * 86400, secure: !!deps.secureCookies });
@@ -157,6 +173,35 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json({ ok: true });
   });
 
+  /* single sign-on: off until an admin sets it up. The browser leaves for the identity provider and comes back with a code */
+  const origin = (c: Context) => new URL(c.req.url).origin;
+  api.get('/auth/oidc/login', async (c) => {
+    if (!loadOidc(db).enabled) throw new AppError(404, 'Single sign-on is not switched on');
+    try {
+      const { url, state } = await beginSignIn(db, origin(c), deps.ssoFetch);
+      setCookie(c, SSO_COOKIE, state, { httpOnly: true, sameSite: 'Lax', path: '/api/auth/oidc', maxAge: 600, secure: !!deps.secureCookies });
+      return c.redirect(url, 302);
+    } catch (e) {
+      if (!(e instanceof SsoError)) throw e;
+      console.error(`Single sign-on: ${e.message}`);
+      return c.redirect(`/?sso_error=${e.code}`, 302);
+    }
+  });
+  api.get('/auth/oidc/callback', async (c) => {
+    const q = c.req.query();
+    const cookieState = getCookie(c, SSO_COOKIE);
+    deleteCookie(c, SSO_COOKIE, { path: '/api/auth/oidc' });
+    try {
+      const { token } = await finishSignIn(db, dataDir, { state: q.state, cookieState, code: q.code, error: q.error, errorDescription: q.error_description }, deps.ssoFetch);
+      setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 30 * 86400, secure: !!deps.secureCookies });
+      return c.redirect('/', 302);
+    } catch (e) {
+      if (!(e instanceof SsoError)) throw e;
+      console.error(`Single sign-on: ${e.message}`);
+      return c.redirect(`/?sso_error=${e.code}`, 302);
+    }
+  });
+
   /* ───────── everything below needs a signed-in user ───────── */
   api.use('*', async (c, next) => {
     const user = userFromToken(db, getCookie(c, COOKIE));
@@ -182,7 +227,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
       if (id !== me.id) throw new AppError(403, 'Only an admin can change other people');
       if (b.role !== undefined || b.active !== undefined) throw new AppError(403, 'Only an admin can change roles');
     }
-    if (id === me.id && b.password !== undefined) {
+    if (id === me.id && b.password !== undefined && !hasPassword(db, me.id)) {
+      // an account that came in through single sign-on has no password yet. The first one is set right after a sign-in there
+      const age = sessionAgeMs(db, getCookie(c, COOKIE));
+      if (age === null || age > FRESH_SESSION_MS) throw new AppError(403, 'Sign out, sign in again through single sign-on, and set the password within ten minutes');
+    } else if (id === me.id && b.password !== undefined) {
       // changing your own password needs the current one
       try { confirmPassword(db, me.id, b.current_password, 'password change'); } catch (e) { if (e instanceof AppError && e.status === 429) throw e; throw bad('The current password is not correct'); }
     }
@@ -421,6 +470,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
   api.get('/export/all.json', (c) => { admin(c); return download(JSON.stringify(exportJson(db), null, 2), `samplestead-${stamp()}.json`, 'application/json'); });
   api.get('/export/all.eln', (c) => { admin(c); return download(exportEln(db, dataDir), `samplestead-${stamp()}.eln`, 'application/vnd.eln+zip'); });
+  api.get('/export/all.crate.zip', (c) => { admin(c); audit(c.get('ctx'), 'export', 'crate', null, null, null); return download(exportCrateZip(db, dataDir), `samplestead-${stamp()}.crate.zip`, 'application/zip'); });
+  api.get('/export/backup.tar', (c) => {
+    admin(c);
+    // the note goes into the history first, so the backup holds it
+    audit(c.get('ctx'), 'backup', 'settings', null, null, { kind: 'full', to: 'download' });
+    const name = backupArchiveName();
+    const tmp = path.join(os.tmpdir(), `${crypto.randomBytes(8).toString('hex')}-${name}`);
+    try { writeBackupArchive(db, dataDir, tmp); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    const file = fs.createReadStream(tmp);
+    file.on('close', () => fs.rmSync(tmp, { force: true }));
+    return new Response(Readable.toWeb(file) as ReadableStream, { headers: { 'Content-Type': 'application/x-tar', 'Content-Length': String(fs.statSync(tmp).size), 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' } });
+  });
   api.get('/export/backup.db', (c) => {
     admin(c);
     // a consistent copy of the live database, made by SQLite itself
@@ -550,6 +611,22 @@ export function createApp(deps: AppDeps): Hono<Env> {
   api.put('/settings/anchoring', async (c) => { admin(c); return c.json(saveAnchoring(c.get('ctx'), await body(c))); });
   api.get('/settings/security', (c) => { admin(c); return c.json(loadSecurity(db)); });
   api.put('/settings/security', async (c) => { admin(c); return c.json(saveSecurity(c.get('ctx'), await body(c))); });
+  api.get('/settings/sso', (c) => { admin(c); return c.json(describeOidc(db, origin(c))); });
+  api.put('/settings/sso', async (c) => {
+    admin(c);
+    if (loadOidc(db).from_environment) throw bad('Single sign-on is set through SAMPLESTEAD_OIDC_* in the environment of the server. Change it there');
+    saveOidc(c.get('ctx'), await body(c));
+    return c.json(describeOidc(db, origin(c)));
+  });
+  api.post('/settings/sso/test', async (c) => {
+    admin(c);
+    const cfg = loadOidc(db);
+    if (!cfg.issuer) throw bad('Enter the issuer first');
+    try {
+      const d = await discover(cfg.issuer, deps.ssoFetch);
+      return c.json({ ok: true, issuer: d.issuer, authorization_endpoint: d.authorization_endpoint, token_endpoint: d.token_endpoint });
+    } catch (e) { if (e instanceof SsoError) throw bad(e.message); throw e; }
+  });
   api.post('/settings/llm/test', async (c) => {
     admin(c);
     const { client } = llm();

@@ -27,7 +27,8 @@ What a pull request needs:
 3. **The compliance documents, when you touch a control.** If you change the audit trail, signatures, write protection or sign-in, update `docs/validation/requirements.md` and `docs/validation/traceability-matrix.md`, and name the test after the requirement id. `test/traceability.test.ts` fails when they disagree. Keep the wording honest: say what the code does, and never write that samplestead meets a regulation.
 4. **The brand rules.** The look and the wording follow [docs/brand.md](docs/brand.md), and `test/brand.test.ts` checks what a machine can check.
 5. **A schema change is a new migration.** Add it to the end of `MIGRATIONS` in `src/server/db.ts`. Never edit a migration that has been released.
-6. **A line in `CHANGELOG.md`** when someone running samplestead would notice the change.
+6. **A line in `src/server/openapi.ts`** for a new API route, so it is described at `/api/docs`. A route without one still appears there, marked as not described.
+7. **A line in `CHANGELOG.md`** when someone running samplestead would notice the change.
 
 Keep pull requests small enough to review, and say in the description what you tested.
 

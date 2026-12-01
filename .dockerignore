@@ -6,3 +6,7 @@ samplestead-demo-data
 e2e-shots
 evals/results
 .git
+backups
+*.tar
+.github
+docs/img

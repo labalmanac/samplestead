@@ -118,6 +118,39 @@ function Anchoring() {
   );
 }
 
+function SingleSignOn() {
+  const { refresh } = useSession();
+  const cfg = useLoad<any>(() => api.get('/settings/sso'), []);
+  const [f, setF] = useState<any>(null);
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (cfg.data) setF({ enabled: cfg.data.enabled, issuer: cfg.data.issuer, client_id: cfg.data.client_id, client_secret: '', label: cfg.data.label, auto_create: cfg.data.auto_create, allowed_domains: cfg.data.allowed_domains.join(', '), public_url: cfg.data.public_url }); }, [cfg.data]);
+  if (!cfg.data || !f) return <Loading what={cfg} />;
+  const d = cfg.data;
+  const locked = d.from_environment;
+  const save = async () => { const r = await attempt(() => api.put('/settings/sso', { ...f, allowed_domains: f.allowed_domains.split(/[\s,]+/).filter(Boolean) }), 'Saved'); if (r) { cfg.set(r); setTest(null); refresh(); } };
+  const run = async () => { setTest(null); try { const r = await api.post('/settings/sso/test'); setTest({ ok: true, text: `The sign-in service answered. People will be sent to ${r.authorization_endpoint}` }); } catch (e) { setTest({ ok: false, text: e instanceof Error ? e.message : 'The test failed' }); } };
+  return (
+    <div className="card col">
+      <div><h2>Single sign-on</h2><p className="muted" style={{ margin: 0 }}>Let people sign in with the account they already have at your organisation, through OpenID Connect. It is off until you switch it on. Passwords keep working next to it, and a password is still asked for when someone signs a record.</p></div>
+      {locked && <div className="notice">Single sign-on is set through <span className="mono">SAMPLESTEAD_OIDC_*</span> in the environment of the server, so it is changed there.</div>}
+      <label className="row"><input type="checkbox" disabled={locked} checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /><span>Show a single sign-on button on the sign-in page</span></label>
+      <div className="form-grid">
+        <Field label="Issuer" hint="The address of the sign-in service, for example https://login.example.org/realms/lab"><input type="url" disabled={locked} value={f.issuer} onChange={(e) => setF({ ...f, issuer: e.target.value })} /></Field>
+        <Field label="Client id"><input disabled={locked} value={f.client_id} onChange={(e) => setF({ ...f, client_id: e.target.value })} /></Field>
+        <Field label="Client secret" hint={d.has_client_secret ? 'A secret is saved. Leave empty to keep it' : 'Leave empty for a public client'}><input type="password" autoComplete="off" disabled={locked} value={f.client_secret} onChange={(e) => setF({ ...f, client_secret: e.target.value })} /></Field>
+        <Field label="Words on the button" hint="Shown after the words Sign in with"><input disabled={locked} maxLength={40} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></Field>
+        <Field label="Address of this server" hint="As people type it, for example https://lab.example.org. Needed behind a proxy"><input type="url" disabled={locked} value={f.public_url} onChange={(e) => setF({ ...f, public_url: e.target.value })} /></Field>
+        <Field label="Allowed email domains" hint="Separated by commas. Empty: usernames must match exactly"><input disabled={locked} value={f.allowed_domains} onChange={(e) => setF({ ...f, allowed_domains: e.target.value })} /></Field>
+      </div>
+      <label className="row"><input type="checkbox" disabled={locked} checked={f.auto_create} onChange={(e) => setF({ ...f, auto_create: e.target.checked })} /><span>Create a member account the first time someone new signs in</span></label>
+      <div className="small">Register this address with the sign-in service as the redirect address: <span className="mono">{d.redirect_uri}</span></div>
+      {test && <div className={`notice ${test.ok ? '' : 'error'}`} role="status">{test.text}</div>}
+      <div className="row"><button disabled={locked} onClick={() => void save()}>Save</button><button className="ghost" disabled={!d.issuer} onClick={() => void run()}>Test the connection</button></div>
+      <div className="muted small">Without the last box ticked, only people who already have an account under People can come in: the username there must equal the username at the sign-in service.</div>
+    </div>
+  );
+}
+
 function Backups() {
   const b = useLoad<{ dir: string; backups: { file: string; size: number; at: string }[] }>(() => api.get('/backups'), []);
   return (
@@ -132,7 +165,7 @@ function Backups() {
         </table></div>
       )}
       <div><button onClick={async () => { if (await attempt(() => api.post('/backups'), 'Backup written')) b.reload(); }}>Back up now</button></div>
-      <div className="muted small">Attachments are plain files in the <span className="mono">attachments</span> folder and are not part of these copies. To restore, stop the server and copy a backup over <span className="mono">lab.db</span>.</div>
+      <div className="muted small">These copies hold the database alone. A full backup also holds the attached files and the timestamp proofs, in one archive that is checked after it is written: run <span className="mono">samplestead backup --full</span> on the server, or download one below. <span className="mono">samplestead restore FILE</span> brings a full backup back and checks the history before and after.</div>
     </div>
   );
 }
@@ -142,27 +175,31 @@ function Data() {
     <div className="card col">
       <div><h2>Your data, out</h2><p className="muted" style={{ margin: 0 }}>Nothing is locked in. All of these contain every record. Attachments are included in the .eln archive and sit as plain files in the data folder.</p></div>
       <div className="row">
+        <a className="btn" href="/api/export/backup.tar">Full backup (.tar)</a>
         <a className="btn" href="/api/export/backup.db">Database backup (.db)</a>
+        <a className="btn" href="/api/export/all.crate.zip">Open formats (RO-Crate .zip)</a>
         <a className="btn" href="/api/export/all.eln">ELN archive (.eln)</a>
         <a className="btn" href="/api/export/all.json">Everything as JSON</a>
         <a className="btn" href="/api/export/samples.xlsx?limit=1000">Samples as Excel</a>
       </div>
-      <div className="muted small">The .db file is a complete SQLite database: copy it back as <span className="mono">lab.db</span> in the data folder to restore. The .eln file is a zipped RO-Crate, the exchange format of the ELN Consortium. Importing it into other notebooks has not been tested yet.</div>
+      <div className="muted small">The full backup is what <span className="mono">samplestead restore</span> takes: the database, the attached files and the timestamp proofs, with a fingerprint of each. The open-formats export is for reading the data without samplestead: every table as CSV, entries and protocols as Markdown, the attached files, and an RO-Crate description of all of it. The .eln file is a zipped RO-Crate in the exchange format of the ELN Consortium. Importing it into other notebooks has not been tested yet.</div>
     </div>
   );
 }
 
 function Account() {
-  const { me } = useSession();
+  const { me, refresh } = useSession();
   const [f, setF] = useState({ current_password: '', password: '' });
+  const first = me.has_password === false;
   return (
     <div className="card col">
       <h2>Your account</h2>
+      {first && <p className="muted" style={{ margin: 0 }}>You sign in through single sign-on, so this account has no password yet. Set one to be able to sign records: locking an entry, reviewing and approving all ask for it. It can be set in the ten minutes after you signed in.</p>}
       <div className="form-grid">
-        <Field label="Current password"><input type="password" autoComplete="current-password" value={f.current_password} onChange={(e) => setF({ ...f, current_password: e.target.value })} /></Field>
-        <Field label="New password" hint="At least 8 characters"><input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+        {!first && <Field label="Current password"><input type="password" autoComplete="current-password" value={f.current_password} onChange={(e) => setF({ ...f, current_password: e.target.value })} /></Field>}
+        <Field label={first ? 'Password for signing' : 'New password'} hint="At least 8 characters"><input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
       </div>
-      <div><button disabled={f.password.length < 8} onClick={async () => { if (await attempt(() => api.patch(`/users/${me.id}`, f))) { toast('Password changed. Other devices were signed out'); setF({ current_password: '', password: '' }); } }}>Change password</button></div>
+      <div><button disabled={f.password.length < 8} onClick={async () => { if (await attempt(() => api.patch(`/users/${me.id}`, f))) { toast(first ? 'Password set' : 'Password changed. Other devices were signed out'); setF({ current_password: '', password: '' }); refresh(); } }}>{first ? 'Set password' : 'Change password'}</button></div>
     </div>
   );
 }
@@ -175,7 +212,7 @@ export function SettingsPage() {
     <Page title="Settings">
       <Tabs value={tab} onChange={setTab} options={admin ? [['model', 'Language model'], ['people', 'People'], ['data', 'Export and backup'], ['account', 'Your account']] : [['account', 'Your account']]} />
       {tab === 'model' && admin && <Model />}
-      {tab === 'people' && admin && <div className="col"><People /><Security /><Anchoring /></div>}
+      {tab === 'people' && admin && <div className="col"><People /><Security /><SingleSignOn /><Anchoring /></div>}
       {tab === 'data' && admin && <div className="col"><Backups /><Data /></div>}
       {tab === 'account' && <Account />}
     </Page>

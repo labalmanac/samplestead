@@ -54,9 +54,32 @@ node dist/server/cli.js demo --answers my-answers.json
 
 Recordings refer to records by code and id, so they fit the lab they were recorded on. That is why replay is offered for the demo lab only. As soon as a model is connected, in Settings or through the environment, the demo lab uses it instead.
 
-For your own lab, run `node dist/server/cli.js serve --data ./my-lab`. The first visit creates the admin account. Everything lives in that folder: `lab.db` (SQLite) and `attachments/`. Back it up by copying it, or use Settings, Export and backup.
+For your own lab, run `node dist/server/cli.js serve --data ./my-lab`. The first visit creates the admin account. Everything lives in that folder: `lab.db` (SQLite) and `attachments/`. Back it up with `samplestead backup --full`, which writes one archive and checks it.
 
-With Docker: `docker compose up --build`, then open the same address. Data is kept in `./samplestead-data`.
+### With Docker
+
+```bash
+docker compose up -d
+```
+
+Then open the same address. The lab is kept in a Docker volume, and one full, checked backup a day is written to `./backups`. The same image backs up, verifies and restores:
+
+```bash
+docker compose exec samplestead samplestead backup --full --out /backups/
+docker compose run --rm samplestead restore /backups/FILE.tar --force
+```
+
+See [Docker](docs/admin/docker.md) for HTTPS, settings and upgrades.
+
+### Running it for a lab
+
+| | |
+|---|---|
+| [Docker](docs/admin/docker.md) | One command, where the data lives, HTTPS in front, upgrades. |
+| [Backup and restore](docs/admin/backup-and-restore.md) | Full backups that are checked, and a restore that checks the audit trail before and after. |
+| [Single sign-on](docs/admin/single-sign-on.md) | Sign-in through your organisation's OpenID Connect provider. Optional, off by default. |
+| [The HTTP API](docs/admin/api.md) | An OpenAPI 3.1 description at `/api/openapi.json` and a reference page at `/api/docs`. |
+| [Export formats](docs/admin/export-formats.md) | Everything out in open formats: RO-Crate, CSV with a data package, Markdown, JSON, `.eln`. |
 
 ## What is in it
 
@@ -75,7 +98,9 @@ With Docker: `docker compose up --build`, then open the same address. Data is ke
 | **Ask** | Questions in plain words, answered with views. Changes are proposed, never made, until you confirm. |
 | **Dashboards** | Pin any view. A pinned view stores its queries, not its numbers, and runs again each time without the language model. Any view can be opened as its spec, edited by hand, run and pinned, so dashboards work with no model at all. |
 | **History** | An append-only log of every change with before and after values, the reason where one was given, and every sign-in. Each entry carries a hash of the one before it. One check verifies the chain, every signature and every attached file. Admins can download the whole log. |
-| **Out** | An automatic daily copy of the database (the newest 14 are kept in `<data>/backups`), a full SQLite backup on demand, a JSON export, and an `.eln` archive (RO-Crate). |
+| **Out** | Full backups in one checked archive, and a restore that checks the audit trail. An automatic daily copy of the database. Exports in open formats: an RO-Crate with every table as CSV, entries as Markdown and the attached files, an `.eln` archive, and JSON. |
+| **Sign-in** | Usernames and passwords, or single sign-on through an OpenID Connect provider (optional, off by default). |
+| **API** | Everything the web app does, described as OpenAPI 3.1 at `/api/openapi.json` and as a page at `/api/docs`. |
 | **MCP** | `samplestead mcp` exposes the same read tools and views to MCP clients, including coding agents such as Claude Code. |
 
 ## A few more views
@@ -172,7 +197,10 @@ Tools: `lab_guide`, `run_sql`, `search_records`, `get_record`, `show_view`, `pro
 
 Tested in this repository (`npm test`, `npm run test:e2e`):
 
-- 99 automated tests of the data rules, the query guard, the curve fit (it recovers the IC50 values planted in the demo plate), import and export, the API, the assistant loop, the proposal flow, the use log, orders, reviews and backups.
+- 214 automated tests of the data rules, the query guard, the curve fit (it recovers the IC50 values planted in the demo plate), import and export, the API and its description, the assistant loop, the proposal flow, the use log, orders, reviews, signatures, anchoring, backup and restore, and single sign-on against a stand-in identity provider.
+- Full backups and restores, including archives with a changed file, a changed or shortened audit trail, a changed signed record, a cut-off archive and hostile file names. Each is caught, and nothing is restored from it.
+- The Docker image, built and run on Linux amd64: first start, a full backup to a folder on the host, a restore, the daily backup and the health check. CI repeats this for amd64 and arm64.
+- The open-format export of the demo lab, checked by hand with the `frictionless` validator (the data package and its keys) and loaded with `ro-crate-py`.
 - Every recorded demo answer is replayed against a freshly seeded demo lab: each tool call must succeed, each view must hold rows, and the proposal must wait. Recording a model and replaying the file is tested with a scripted model.
 - A worst-case injection test: a scripted model that obeys every malicious instruction tries 18 ways to read protected tables or write, sends links and images in its reply, and files a destructive proposal. Nothing is read, nothing is written, nothing leaves, and the proposal waits for a person.
 - An end-to-end run in real Chrome against the real server: 37 steps across every page, with no console errors and no content-policy violations from the app.
@@ -185,7 +213,9 @@ Not tested yet, and you should know it:
 - The MCP server inside a real desktop assistant or coding agent, including the inline view. The protocol side is checked over stdio, and the drawing code is the same as the web app's, but the set-up steps above were written from those clients' documentation and not run against them here.
 - Recording a real model. The recorder is tested with a scripted model only, and the built-in demo answers are hand-written.
 - Importing the `.eln` export into another notebook such as eLabFTW.
-- The Docker image. The Dockerfile is written but was never built, because the build machine had no Docker daemon.
+- Single sign-on against a real identity provider. The flow is tested against a stand-in that signs real tokens, not against Keycloak, Entra ID or any other product. Try it on a test lab first.
+- The image published to the container registry. The workflow that builds and pushes it on a release has not run yet, so until the first release with it, build the image from the repository (`docker compose up -d --build`).
+- Backups of labs larger than a few hundred megabytes, and backups on network file systems.
 - Windows. Development and tests ran on Linux.
 - The camera scanner with a real camera and real labels. The scan list and its batch actions are tested with typed codes, which is also what a handheld scanner sends. Camera reading uses the browser's `BarcodeDetector`, which Chrome and Edge have and Firefox and Safari do not.
 - Printing. The print layout for entries and labels was not checked on paper.
@@ -199,7 +229,8 @@ Not tested yet, and you should know it:
 - Requests that change anything need a custom header and a matching origin, so another website cannot act for a signed-in user.
 - Uploaded files are served with a sandbox policy, and anything a browser could run (HTML, SVG) is always sent as a download.
 - The saved API key is kept in the lab database in plain form. Protect the data folder like any file that holds a secret, or pass the key as an environment variable instead.
-- Daily backups are written to the same disk as the data. They protect against a bad edit or a damaged file, not against a lost computer. Copy `<data>/backups` and `<data>/attachments` somewhere else on a schedule.
+- Backups written to the same disk as the data protect against a bad edit or a damaged file, not against a lost computer. Write full backups to another disk (`samplestead backup --full --out /another/disk/`), or copy them there on a schedule. A full backup holds everything, password hashes and a saved model key included, and is not encrypted.
+- Single sign-on is off until an admin sets it up. With it on, the server asks the identity provider you name for its configuration and keys, and nothing else. Signing a record still asks for the account's own password.
 - The audit chain detects edits made to the log from outside samplestead. It does not stop someone with access to the file from replacing the whole database. To be able to show that afterwards, switch on anchoring: see below.
 
 ## Command line
@@ -208,8 +239,11 @@ Not tested yet, and you should know it:
 samplestead serve   [--data DIR] [--port 4173] [--host 127.0.0.1] [--https-only] [--no-backup]
 samplestead demo    start on a throwaway demo lab [--answers FILE] [--record FILE]
 samplestead mcp     [--data DIR] [--user NAME]
-samplestead export  [--format json|eln] [--out FILE]
+samplestead export  [--format json|eln|crate|folder] [--out FILE]
 samplestead backup  write a copy of the database into <data>/backups now
+samplestead backup --full [--out FILE or FOLDER/] [--keep N]   everything in one archive, checked after writing
+samplestead backup --verify FILE                               check a full backup, no lab needed
+samplestead restore FILE [--data DIR] [--force]                bring a full backup back, checking the audit trail
 samplestead verify  check the audit log
 samplestead anchor  timestamp the audit log with an outside service
 samplestead reset-password --user NAME --password NEW
@@ -255,7 +289,7 @@ npm run build && npm run test:e2e
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
-Layout: `src/server` (data rules, API, assistant, MCP server), `src/shared/viewspec.ts` (the view catalog, shared by server and browser), `web/src` (React app; `web/src/views` is the catalog renderer), `web/mcp-app` (the same renderer packaged as one HTML file for MCP hosts), `evals` and `test`.
+Layout: `src/server` (data rules, API and its description, backup, single sign-on, assistant, MCP server), `docker` and `docs/admin` (running it for a lab), `src/shared/viewspec.ts` (the view catalog, shared by server and browser), `web/src` (React app; `web/src/views` is the catalog renderer), `web/mcp-app` (the same renderer packaged as one HTML file for MCP hosts), `evals` and `test`.
 
 The look and the wording follow [docs/brand.md](docs/brand.md): colours, type, the icon set, how freezer boxes, plates and charts are drawn, and the rules a new component or a view built by the assistant has to keep. `web/src/brand` holds the design tokens and icons, and `test/brand.test.ts` checks the rules a machine can check.
 

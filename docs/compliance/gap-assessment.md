@@ -70,12 +70,12 @@ Part 11 reference: §11.10(a), (b), (c). ALCOA+: original, accurate, enduring, a
 | 3.4 | Raw data files are kept as received | Present, strengthened | Attachments are stored under their SHA-256, including the raw instrument file of every imported result set. There is no delete. Triggers now refuse changes to attachment rows, and `verifyAttachments()` re-hashes the files on disk. |
 | 3.5 | Measured values are not overwritten | Added | A trigger refuses any update of a result row. |
 | 3.6 | Invalid or altered records can be discerned | Present, strengthened | `samplestead verify` checks the audit chain, the signatures and the attached files, and exits with a non-zero status when any check fails. |
-| 3.7 | Accurate and complete copies, readable by people and by machines | Present | JSON export of every table, `.eln` RO-Crate with attachments, CSV and Excel of samples and results, a SQLite backup, and a print layout for entries. The JSON export now includes reviews and signatures. |
+| 3.7 | Accurate and complete copies, readable by people and by machines | Present | JSON export of every table, `.eln` RO-Crate with attachments, an RO-Crate with every table as CSV and a data package descriptor, CSV and Excel of samples and results, a SQLite backup, and a print layout for entries. The JSON export now includes reviews and signatures. |
 | 3.8 | Samples | Missing | Sample records are edited in place. The audit trail holds every earlier value, but there is no locked or released state for a sample. |
 | 3.9 | Result sets can be deleted | Missing | The author or an admin can delete a result set. The deletion is audited with the reason, the metadata and the row count, and the raw file stays attached in the store, but the parsed values are removed. |
 | 3.10 | Draft entries | Missing | A draft can be edited by any member, not only its author. Every edit is audited with the full text before and after. |
 | 3.11 | Retention, archiving and disposal | Missing | No retention periods, no archive state, no legal hold. Records stay until someone removes the data folder. |
-| 3.12 | Backups cover everything | Missing | The automatic daily backup copies the database only. Attachment files need a separate backup. Restores are manual and are not verified automatically. Run `samplestead verify` after a restore. |
+| 3.12 | Backups cover everything | Added | `samplestead backup --full` writes one archive with the database, the attached files, the anchor proofs and a manifest of fingerprints, and reads it back to check it. `samplestead restore` refuses an archive in which a file, the audit trail or a signed record does not match, checks the restored audit trail, and records the restore in it (URS-RI-10, URS-RI-11). With `SAMPLESTEAD_FULL_BACKUP_DIR` set the server writes one a day. Still with the lab: copying the archives off the host, and testing a restore. The automatic copy inside the data folder holds the database only. |
 | 3.13 | Encryption at rest | Missing | The database and attachments are plain files. Use an encrypted volume. |
 
 ## 4. Access control
@@ -90,6 +90,7 @@ Part 11 reference: §11.10(d), (g), §11.300.
 | 4.4 | Authority checks | Present | Two roles. Only an admin manages accounts, sample types, model settings, security settings, backups and full exports. Changing your own password needs the current one. The last active admin cannot be removed. |
 | 4.5 | Repeated failed attempts are stopped | Present, strengthened | Eight failures in ten minutes pause sign-in for that username. The same counter now covers password re-entry at signing. The counter is in memory and resets when the server restarts. |
 | 4.6 | Unattended sessions end | Added | An admin can set an idle time in Settings. A session idle for longer is ended and the timeout is written to the audit trail. The default is off, and a session lasts at most 30 days. |
+| 4.7 | Sign-in through the organisation's identity provider | Added, optional | Single sign-on with OpenID Connect, off by default. The ID token's signature, issuer, audience, expiry and nonce are checked, and the sign-in is bound to the browser that started it. An identity is tied to one account. Sign-ins and refusals are in the audit trail (URS-AC-10, URS-AC-11). Signing a record still asks for the account's own password, so a person who only uses single sign-on sets one first. What the identity provider does (multi-factor, password rules, withdrawing people) is outside samplestead. |
 | 4.7 | Sessions end when credentials change | Present | A password change or a deactivation ends every session of that account. |
 | 4.8 | The assistant has no more access than it needs | Present | The model's queries run on a read-only connection, are limited to one SELECT, and cannot name account, session or settings tables. It cannot write: it proposes, a person confirms. |
 | 4.9 | Fine-grained authority | Missing | No read-only role, no per-project or per-record permissions, no separate "may sign" right beyond approval of protocols being for admins. Every member can create and edit samples and draft entries. |
@@ -109,11 +110,11 @@ Part 11 reference: §11.10(d), (g), §11.300.
 | Accurate | Imports check every row and apply all or none. Typed sample fields are validated. Curve fits are computed by tested code. Locked entries cannot change. | No second-person verification of transcribed values. No instrument interfaces. |
 | Complete | Before and after values for every change. No delete for samples, entries, protocols or attachments. | Result sets, dashboards and templates can be deleted (audited). |
 | Consistent | One audit sequence in one transaction order. UTC timestamps. Hash chain. | |
-| Enduring | One SQLite file and a folder of files. Daily copies, full exports in open formats. | Retention is the lab's job (3.11). Attachments are not in the automatic copies (3.12). |
+| Enduring | One SQLite file and a folder of files. Daily copies, full backups that are checked, full exports in open formats. | Retention is the lab's job (3.11). Copies off the host and restore tests are too (3.12). |
 | Available | Full-text search, history per record, the whole trail as CSV, exports an inspector can open without samplestead. | |
 
 ## How to read the "Missing" rows
 
-Some are roadmap items (signatures on results, finer roles, a review workflow). Some are deliberate: samplestead is one process and one file, and it leaves TLS, encryption at rest, single sign-on and backup of the host to the infrastructure around it. Some can never be software: training, procedures, identity checks, the decision that the system is fit for use.
+Some are roadmap items (signatures on results, finer roles, a review workflow). Some are deliberate: samplestead is one process and one file, and it leaves TLS, encryption at rest and backup of the host to the infrastructure around it. Some can never be software: training, procedures, identity checks, the decision that the system is fit for use.
 
 If a "Missing" row is a requirement for your work and you cannot cover it by procedure, samplestead is not the right system for that work today.

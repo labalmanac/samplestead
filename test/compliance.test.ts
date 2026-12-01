@@ -18,6 +18,10 @@ import { createSample, createType, updateSample } from '../src/server/samples.js
 import { guardSql } from '../src/server/sqlguard.js';
 import { entryHash, listSignatures, recordHash, signAttachment, signaturesOf, verifySignatures } from '../src/server/signatures.js';
 import { Ctx } from '../src/server/audit.js';
+import { restoreBackupArchive, verifyBackupArchive, writeBackupArchive } from '../src/server/backup.js';
+import { beginSignIn, finishSignIn, loadOidc, resetOidcState, saveOidc } from '../src/server/oidc.js';
+import { TarWriter, readTar, writeEntry } from '../src/server/tar.js';
+import { authorize, fakeIdp } from './fake-idp.js';
 import { makeLab } from './helpers.js';
 
 /**
@@ -740,5 +744,146 @@ describe('anchoring the audit trail', () => {
     // the proofs kept outside the database say the same, even if the anchor table had been replaced as well
     expect(checkProofFile(al.db, kept).audit).toBeNull();
     expect(checkProofFile(al.db, keptOts).audit).toBeNull();
+  });
+});
+
+describe('backup and restore', () => {
+  let bl: ReturnType<typeof makeLab>, archive: string, lockedId = 0;
+  const FILE = Buffer.from('raw instrument output');
+  beforeAll(() => {
+    bl = makeLab();
+    const e = createEntry(bl.ctx, { title: 'Backed up', body_md: 'A signed record' });
+    addAttachment(bl.ctx, 'entry', e.id, 'run.csv', 'text/csv', FILE);
+    lockEntry(bl.ctx, e.id, { password: PW });
+    lockedId = e.id;
+    archive = path.join(bl.dataDir, 'out', 'full.tar');
+    writeBackupArchive(bl.db, bl.dataDir, archive);
+  });
+  afterAll(() => bl.close());
+  /** the same archive with one thing changed in the database inside it, and a manifest that agrees with the changed file */
+  const doctored = (sql: string): string => {
+    const dir = fs.mkdtempSync(path.join(bl.dataDir, 'doctored-'));
+    readTar(archive, (e, read) => { writeEntry(dir, e, read); });
+    const d = openDb(path.join(dir, 'lab.db'));
+    d.exec(`${sql}; PRAGMA wal_checkpoint(TRUNCATE)`);
+    d.close();
+    const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    const bytes = fs.readFileSync(path.join(dir, 'lab.db'));
+    Object.assign(m.files.find((f: { path: string }) => f.path === 'lab.db'), { size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m));
+    const tar = new TarWriter(`${dir}.tar`);
+    for (const f of m.files as { path: string }[]) tar.addFile(f.path, path.join(dir, f.path));
+    tar.addFile('manifest.json', path.join(dir, 'manifest.json'));
+    tar.close();
+    return `${dir}.tar`;
+  };
+
+  it('URS-RI-10 checks a full backup file by file and record by record, and restores nothing from one that fails', () => {
+    const good = verifyBackupArchive(archive);
+    expect(good).toMatchObject({ ok: true, problems: [], checks: { files: { ok: true }, database: { ok: true }, audit: { ok: true, head_matches: true }, signatures: { ok: true, count: 1 }, attachments: { ok: true, count: 1 } } });
+    expect(good.manifest!.files.map((f) => f.path)).toEqual(['lab.db', `attachments/${crypto.createHash('sha256').update(FILE).digest('hex')}`]);
+    const cases: [string, RegExp][] = [
+      [`DROP TRIGGER audit_no_update; UPDATE audit SET actor_name = 'x' WHERE id = 2`, /audit trail in the backup has been altered at entry 2/],
+      [`DROP TRIGGER audit_no_delete; DELETE FROM audit WHERE id = (SELECT max(id) FROM audit)`, /does not end where the manifest says/],
+      [`DROP TRIGGER entry_locked_no_update; UPDATE entry SET body_md = 'rewritten' WHERE id = ${lockedId}`, /Signed records in the backup have changed/],
+    ];
+    for (const [sql, problem] of cases) {
+      const bad = doctored(sql);
+      const r = verifyBackupArchive(bad);
+      expect(r.ok, sql).toBe(false);
+      expect(r.problems.join(' '), sql).toMatch(problem);
+      const target = fs.mkdtempSync(path.join(bl.dataDir, 'target-'));
+      expect(() => restoreBackupArchive(bad, target), sql).toThrow(/nothing was restored/);
+      expect(fs.readdirSync(target), sql).toEqual([]);
+    }
+    // a changed file is caught by its fingerprint
+    const raw = fs.readFileSync(archive);
+    raw[raw.indexOf(FILE) + 1] ^= 1;
+    fs.writeFileSync(path.join(bl.dataDir, 'flipped.tar'), raw);
+    expect(verifyBackupArchive(path.join(bl.dataDir, 'flipped.tar')).problems.join(' ')).toMatch(/does not match its fingerprint/);
+  });
+
+  it('URS-RI-11 restores a lab with its audit trail unchanged, records the restore, and never replaces a lab unasked', () => {
+    const target = path.join(bl.dataDir, 'restored');
+    const before = rows(bl.db, 'SELECT id, hash FROM audit ORDER BY id');
+    const r = restoreBackupArchive(archive, target);
+    const db = openDb(path.join(target, 'lab.db'));
+    try {
+      const n = r.report.manifest!.audit.count;
+      expect(verifyAudit(db)).toMatchObject({ ok: true, count: n + 1 });
+      expect(rows(db, 'SELECT id, hash FROM audit WHERE id <= ? ORDER BY id', n)).toEqual(before.slice(0, n));
+      expect(rows(db, 'SELECT action, via, actor_name, prev_hash FROM audit ORDER BY id DESC LIMIT 1')[0]).toEqual({ action: 'restore', via: 'system', actor_name: 'command line', prev_hash: r.report.manifest!.audit.head_hash });
+      expect(verifySignatures(db)).toMatchObject({ ok: true, count: 1 });
+      expect(verifyAttachments(db, target)).toMatchObject({ ok: true, count: 1 });
+      expect(rows(db, 'SELECT count(*) n FROM auth_session')[0]!.n).toBe(0);
+      expect(() => updateEntry({ ...bl.ctx, db, dataDir: target }, lockedId, { title: 'x' })).toThrow(/locked/);
+    } finally { db.close(); }
+    expect(() => restoreBackupArchive(archive, target)).toThrow(/already holds a lab/);
+    const again = restoreBackupArchive(archive, target, { force: true });
+    expect(fs.existsSync(path.join(again.setAside!, 'lab.db'))).toBe(true);
+  });
+});
+
+describe('single sign-on', () => {
+  let sl: ReturnType<typeof makeLab>;
+  const idp = fakeIdp('lab-client');
+  const origin = 'https://lab.example.org';
+  const attempt = async (bend: { state?: string; cookie?: string } = {}) => {
+    const { url, state } = await beginSignIn(sl.db, origin, idp.fetch);
+    const back = authorize(idp, url);
+    return finishSignIn(sl.db, sl.dataDir, { code: back.code, state: bend.state ?? back.state, cookieState: bend.cookie ?? state }, idp.fetch);
+  };
+  beforeAll(() => { sl = makeLab(); resetOidcState(); });
+  afterAll(() => sl.close());
+
+  it('URS-AC-10 is off until an admin sets it up, and then gives a session only for an ID token it can verify', async () => {
+    expect(loadOidc(sl.db).enabled).toBe(false);
+    await expect(beginSignIn(sl.db, origin, idp.fetch)).rejects.toThrow(/not switched on/);
+    await expect(finishSignIn(sl.db, sl.dataDir, { code: 'x', state: 'y', cookieState: 'y' }, idp.fetch)).rejects.toThrow(/not switched on/);
+    saveOidc(sl.ctx, { enabled: true, issuer: idp.issuer, client_id: 'lab-client', client_secret: 'the-secret' });
+    expect(JSON.stringify(rows(sl.db, `SELECT after FROM audit WHERE entity = 'settings'`))).not.toContain('the-secret');
+    const sessions = () => rows(sl.db, 'SELECT count(*) n FROM auth_session')[0]!.n as number;
+    const n = sessions();
+    const refused: [string, () => void][] = [
+      ['another key', () => { idp.tamper = { signWith: crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey }; }],
+      ['no signature', () => { idp.tamper = { header: { alg: 'none' } }; }],
+      ['another issuer', () => { idp.tamper = { claims: (c) => ({ ...c, iss: 'https://evil.example' }) }; }],
+      ['another application', () => { idp.tamper = { claims: (c) => ({ ...c, aud: 'other' }) }; }],
+      ['expired', () => { idp.tamper = { claims: (c) => ({ ...c, exp: 1 }) }; }],
+      ['another sign-in', () => { idp.tamper = { claims: (c) => ({ ...c, nonce: 'other' }) }; }],
+    ];
+    for (const [what, bend] of refused) { bend(); await expect(attempt(), what).rejects.toThrow(/ID token was refused/); }
+    idp.tamper = {};
+    await expect(attempt({ cookie: 'another-browser' })).rejects.toThrow(/did not start in this browser/);
+    await expect(attempt({ state: 'made-up' })).rejects.toThrow(/did not start in this browser/);
+    expect(sessions()).toBe(n);
+    const ok = await attempt();
+    expect(ok.user.username).toBe('ada');
+    expect(userFromToken(sl.db, ok.token)?.username).toBe('ada');
+  });
+
+  it('URS-AC-11 ties an identity to one account, records sign-ins and refusals, and still asks for a password to sign', async () => {
+    saveOidc(sl.ctx, { enabled: true, issuer: idp.issuer, client_id: 'lab-client', auto_create: true });
+    idp.tamper = {};
+    idp.person = { sub: 'sub-1', preferred_username: 'ada' };
+    await attempt();
+    expect(rows(sl.db, 'SELECT user_id, subject FROM auth_identity')).toEqual([{ user_id: sl.admin.id, subject: 'sub-1' }]);
+    expect(JSON.parse(rows(sl.db, `SELECT after FROM audit WHERE action = 'sign_in' ORDER BY id DESC LIMIT 1`)[0]!.after)).toEqual({ method: 'sso', issuer: idp.issuer });
+    // someone else with the same name at the provider does not get Ada's account
+    idp.person = { sub: 'sub-2', preferred_username: 'ada', name: 'Another Ada' };
+    const other = await attempt();
+    expect(other.user).toMatchObject({ username: 'ada-2', role: 'member' });
+    expect(rows(sl.db, `SELECT count(*) n FROM audit WHERE action = 'link_identity'`)[0]!.n).toBe(2);
+    saveOidc(sl.ctx, { auto_create: false });
+    idp.person = { sub: 'sub-3', preferred_username: 'stranger' };
+    await expect(attempt()).rejects.toThrow(/No account matches/);
+    expect(JSON.parse(rows(sl.db, `SELECT after FROM audit WHERE action = 'sign_in_failed' ORDER BY id DESC LIMIT 1`)[0]!.after)).toMatchObject({ method: 'sso' });
+    // an account made by single sign-on has no password, so it cannot sign a record until it has one
+    const ctx: Ctx = { db: sl.db, actor: { id: other.user.id, name: other.user.display_name, role: 'member' }, via: 'user', dataDir: sl.dataDir };
+    const e = createEntry(ctx, { title: 'By an SSO account', body_md: 'x' });
+    expect(() => lockEntry(ctx, e.id, { password: '!' })).toThrow(/no password yet/);
+    expect(() => login(sl.db, 'ada-2', '!')).toThrow(/Wrong username or password/);
+    updateUser(sl.ctx, other.user.id, { password: 'a signing password' });
+    expect(lockEntry(ctx, e.id, { password: 'a signing password' }).status).toBe('locked');
   });
 });

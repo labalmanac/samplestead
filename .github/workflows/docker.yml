@@ -1,0 +1,83 @@
+# Builds the Docker image and tries it: on every pull request and push to main as a check,
+# and on a published release to push it to the GitHub container registry for amd64 and arm64.
+name: Docker image
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          version=$(node -p "require('./package.json').version")
+          docker build --build-arg VERSION="$version" --build-arg REVISION="$GITHUB_SHA" -t samplestead:ci .
+      # the image is used the way the documentation says: start, back up, restore into a fresh volume, verify
+      - name: Try it
+        run: |
+          mkdir backups
+          docker run -d --name lab -p 127.0.0.1:4173:4173 -v lab-data:/data -v "$PWD/backups:/backups" samplestead:ci
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/api/health > /dev/null && break; sleep 1; done
+          curl -sf -H 'x-samplestead: 1' -H 'content-type: application/json' -d '{"demo":true}' http://127.0.0.1:4173/api/setup > /dev/null
+          curl -sf http://127.0.0.1:4173/api/openapi.json > /dev/null
+          docker exec lab samplestead backup --full --out /backups/
+          docker exec lab samplestead verify
+          docker stop lab
+          backup=$(ls backups | head -n 1)
+          docker run --rm -v "$PWD/backups:/backups" samplestead:ci backup --verify "/backups/$backup"
+          docker run --rm -v restored:/data -v "$PWD/backups:/backups" samplestead:ci restore "/backups/$backup"
+          docker run --rm -v restored:/data samplestead:ci verify
+          test "$(docker inspect --format '{{.Config.User}}' samplestead:ci)" = "" # the wrapper drops to the node user itself
+          test "$(docker run --rm -v restored:/data --entrypoint sh samplestead:ci -c 'stat -c %U /data/lab.db')" = "node"
+      - name: Push
+        if: github.event_name == 'release'
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag samplestead:ci "$image:${TAG#v}-${{ matrix.arch }}"
+          docker push "$image:${TAG#v}-${{ matrix.arch }}"
+  manifest:
+    if: github.event_name == 'release'
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # one name for both architectures, so "docker pull" picks the right one
+      - name: Join the two images under the version and "latest"
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          version=${TAG#v}
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags="-t $image:$version"
+          if [ "$PRERELEASE" != "true" ]; then tags="$tags -t $image:latest"; fi
+          docker buildx imagetools create $tags "$image:$version-amd64" "$image:$version-arm64"

@@ -364,6 +364,20 @@ const MIGRATIONS: string[] = [
       OR NEW.audit_hash IS NOT OLD.audit_hash OR NEW.kind IS NOT OLD.kind OR NEW.source IS NOT OLD.source OR NEW.attested_at IS NOT OLD.attested_at
     BEGIN SELECT RAISE(ABORT, 'an anchor cannot be changed'); END;
   `,
+  /* 6: identities from an outside sign-in service (single sign-on), each tied to one account */
+  `
+  CREATE TABLE auth_identity (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES auth_user(id),
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT,
+    created_at TEXT NOT NULL,
+    last_sign_in_at TEXT,
+    UNIQUE (issuer, subject)
+  );
+  CREATE INDEX auth_identity_user ON auth_identity(user_id);
+  `,
 ];
 
 export function openDb(file: string): DB {
@@ -372,6 +386,11 @@ export function openDb(file: string): DB {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   migrate(db);
   return db;
+}
+
+/** Open a finished copy of a database for reading only: no migration and no change to the file. */
+export function openReadOnly(file: string): DB {
+  return new DatabaseSync(file, { readOnly: true });
 }
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

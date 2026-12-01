@@ -35,14 +35,19 @@ export function getUser(db: DB, id: number): User {
   return u;
 }
 
-export function createUser(ctx: Ctx, input: { username: string; display_name: string; password: string; role: 'admin' | 'member' }): User {
+/** Stored in place of a password hash for an account that has no password, such as one that only signs in through single sign-on. */
+const NO_PASSWORD = '!';
+export const hasPassword = (db: DB, userId: number): boolean => (get<{ pw_hash: string }>(db, 'SELECT pw_hash FROM auth_user WHERE id = ?', userId)?.pw_hash ?? NO_PASSWORD).startsWith('scrypt$');
+
+/** `password: null` makes an account without a password. It can only be entered through single sign-on until a password is set. */
+export function createUser(ctx: Ctx, input: { username: string; display_name: string; password: string | null; role: 'admin' | 'member' }): User {
   const username = String(input.username ?? '').trim();
-  validate(username, input.password ?? '', input.display_name ?? '');
+  validate(username, input.password === null ? undefined : input.password ?? '', input.display_name ?? '');
   if (input.role !== 'admin' && input.role !== 'member') throw bad('Role must be admin or member');
   return tx(ctx.db, () => {
     if (get(ctx.db, 'SELECT 1 FROM auth_user WHERE username = ?', username)) throw bad(`Username "${username}" is taken`);
     const { id } = run(ctx.db, 'INSERT INTO auth_user (username, display_name, role, pw_hash, created_at) VALUES (?,?,?,?,?)',
-      username, input.display_name.trim(), input.role, hashPassword(input.password), now());
+      username, input.display_name.trim(), input.role, input.password === null ? NO_PASSWORD : hashPassword(input.password), now());
     const u = getUser(ctx.db, id);
     audit(ctx, 'create', 'user', id, null, u);
     return u;
@@ -87,7 +92,7 @@ function recordFailure(key: string): boolean {
   return list.length === MAX_FAILURES;
 }
 /** Sign-ins, sign-outs and refused passwords go into the audit log like any other event. */
-function auditSession(db: DB, actor: { id: number | null; name: string }, action: string, detail?: Record<string, unknown>): void {
+export function auditSession(db: DB, actor: { id: number | null; name: string }, action: string, detail?: Record<string, unknown>): void {
   tx(db, () => audit({ db, actor, via: 'user', dataDir: '' }, action, 'session', actor.id, null, detail ?? null));
 }
 
@@ -105,12 +110,24 @@ export function login(db: DB, username: string, password: string): { token: stri
     throw new AppError(401, 'Wrong username or password');
   }
   failures.delete(key);
+  return { token: openSession(db, { id: row.id, name: row.display_name }), user: getUser(db, row.id) };
+}
+/**
+ * Start a session for a person whose identity has just been established, by a password or by an identity provider.
+ * Returns the session token. `detail` is stored with the sign-in in the audit log.
+ */
+export function openSession(db: DB, who: { id: number; name: string }, detail?: Record<string, unknown>): string {
   const token = crypto.randomBytes(32).toString('base64url');
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
   run(db, 'DELETE FROM auth_session WHERE expires_at < ?', now());
-  run(db, 'INSERT INTO auth_session (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?)', tokenHash(token), row.id, now(), expires, now());
-  auditSession(db, { id: row.id, name: row.display_name }, 'sign_in');
-  return { token, user: getUser(db, row.id) };
+  run(db, 'INSERT INTO auth_session (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?)', tokenHash(token), who.id, now(), expires, now());
+  auditSession(db, who, 'sign_in', detail);
+  return token;
+}
+/** How long ago the session behind a token was started, or null when there is no such session. */
+export function sessionAgeMs(db: DB, token: string | undefined): number | null {
+  const r = token ? get<{ created_at: string }>(db, 'SELECT created_at FROM auth_session WHERE token_hash = ?', tokenHash(token)) : undefined;
+  return r ? Date.now() - Date.parse(r.created_at) : null;
 }
 export function logout(db: DB, token: string): void {
   const u = get<{ id: number; display_name: string }>(db, 'SELECT u.id, u.display_name FROM auth_session s JOIN auth_user u ON u.id = s.user_id WHERE s.token_hash = ?', tokenHash(token));
@@ -128,6 +145,7 @@ export function confirmPassword(db: DB, userId: number | null, password: unknown
   if (!row || row.active !== 1) throw new AppError(403, 'Only a signed-in person can do this');
   const key = row.username.toLowerCase();
   if (throttled(key)) throw new AppError(429, 'Too many wrong passwords. Try again in a few minutes');
+  if (!row.pw_hash.startsWith('scrypt$')) throw new AppError(409, 'This account has no password yet. Set one under Settings, Your account. It is asked for whenever you sign a record');
   if (typeof password !== 'string' || !password) throw bad('Enter your password');
   if (!checkPassword(password, row.pw_hash)) {
     const paused = recordFailure(key);
