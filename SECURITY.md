@@ -6,7 +6,7 @@ Security fixes go into the latest release. Older releases are not patched.
 
 | Version | Supported |
 |---|---|
-| 0.5.x | Yes |
+| 0.8.x | Yes |
 | older | No |
 
 ## Reporting a vulnerability
@@ -52,4 +52,5 @@ Known limits, which are documented and not vulnerabilities:
 - GitHub Actions are pinned to commit hashes, and workflows run with read-only permissions unless a job needs more.
 - An OpenSSF Scorecard run checks the repository's settings and practices every week.
 - Every CI run produces a CycloneDX bill of materials, and each release carries one. Make your own with `npm run sbom`.
+- Releases are built by a workflow from a tagged commit, not on a maintainer's computer. The package and its bill of materials carry attestations signed through Sigstore with the identity of that workflow run. [docs/releases.md](docs/releases.md) says how to check a download.
 - The runtime has seven direct dependencies and no native modules.

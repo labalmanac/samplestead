@@ -1,6 +1,6 @@
 {
   "name": "samplestead",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views.",
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "docs:build": "node docs/site/build.mjs",
     "sbom": "npm sbom --sbom-format cyclonedx --sbom-type application > sbom.cdx.json",
     "verify": "node dist/server/cli.js verify",
     "start": "node dist/server/cli.js serve",

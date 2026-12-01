@@ -12,3 +12,6 @@ docs-shots
 coverage
 sbom.cdx.json
 backups
+_site
+release
+paper/paper.pdf
