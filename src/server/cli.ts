@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,9 +7,11 @@ import { serve } from '@hono/node-server';
 import { createApp } from './api.js';
 import { LlmClient, loadLlmConfig, makeClient } from './agent/llm.js';
 import { anchorDue, anchorNow, checkProofFile, loadAnchoring, verifyAnchors } from './anchor.js';
-import { systemCtx, verifyAudit } from './audit.js';
+import { audit, systemCtx, verifyAudit } from './audit.js';
+import { backupArchiveName, describeReport, fullBackupDue, pruneBackupArchives, restoreBackupArchive, verifyBackupArchive, writeBackupArchive } from './backup.js';
+import { exportCrateZip, writeCrateFolder } from './crate.js';
 import { listUsers, updateUser, userCount } from './auth.js';
-import { DB, openDb } from './db.js';
+import { DB, openDb, tx } from './db.js';
 import { exportEln, exportJson } from './exporters.js';
 import { backupIfDue, makeBackup } from './extras.js';
 import { DEMO_ANSWERS } from './agent/demo-answers.js';
@@ -27,8 +30,12 @@ Commands
   serve            Start the web app (the default command)
   demo             Start the web app on a throwaway demo lab with example data
   mcp              Start the MCP server on stdio, for desktop assistants, coding agents and other MCP clients
-  export           Write a full export next to the data (--format json | eln)
+  export           Write a full export next to the data (--format json | eln | crate | folder)
+                   crate is a zipped RO-Crate with CSV tables, Markdown and the attached files; folder is the same, unzipped
   backup           Write a copy of the database into <data>/backups now (the server also does this once a day)
+                   --full writes everything into one archive and checks it: database, attached files, anchor proofs
+                   --verify FILE checks a full backup without touching any lab
+  restore FILE     Bring a full backup back as the lab in --data. The backup is checked first, and the audit trail after
   verify           Check that the audit log, the signed records and the attached files have not been altered
   anchor           Send the newest audit hash to the timestamping services set up in Settings and store the proofs
                    (--check FILE compares a proof file you kept elsewhere with the audit log as it is now)
@@ -38,12 +45,17 @@ Options
   --data DIR       Where the lab's data lives (default ./samplestead-data, or SAMPLESTEAD_DATA)
   --port N         Port for the web app (default 4173, or PORT)
   --host HOST      Address to listen on (default 127.0.0.1; use 0.0.0.0 to share on your network)
-  --https-only     Mark the session cookie Secure (use behind an HTTPS proxy)
+  --https-only     Mark the session cookie Secure (use behind an HTTPS proxy; also SAMPLESTEAD_HTTPS_ONLY=1)
   --user NAME      For mcp: the lab member the MCP client acts for (default: the first admin)
-  --out FILE       For export: where to write the file
+  --out FILE       For export and backup --full: where to write the file (for export --format folder: the folder)
+  --keep N         For backup --full: keep the newest N full backups in the folder written to, and remove older ones
+  --force          For restore: replace the lab in --data. The lab that was there is moved aside, not deleted
   --no-backup      For serve: do not take the automatic daily backup
   --answers FILE   For demo: replay the recorded answers in FILE instead of the built-in ones
   --record FILE    For serve and demo: write each answer of the connected model to FILE as a recording
+
+With SAMPLESTEAD_FULL_BACKUP_DIR set, the server writes one full, checked backup a day into that folder
+and keeps the newest SAMPLESTEAD_FULL_BACKUP_KEEP (default 7).
 
 The assistant needs a language model. Set one in Settings, or with environment variables:
   SAMPLESTEAD_LLM_PROVIDER=anthropic   SAMPLESTEAD_LLM_API_KEY=...   (or ANTHROPIC_API_KEY)
@@ -51,21 +63,26 @@ The assistant needs a language model. Set one in Settings, or with environment v
 The demo lab answers a fixed set of questions from recorded answers when no model is set, so it needs no key.
 `;
 
-function parseArgs(argv: string[]): { cmd: string; opts: Record<string, string | true> } {
+/** options that never take a value, so the word after them is not swallowed */
+const SWITCHES = new Set(['force', 'full', 'https-only', 'no-backup', 'help', 'version']);
+
+function parseArgs(argv: string[]): { cmd: string; opts: Record<string, string | true>; rest: string[] } {
   const opts: Record<string, string | true> = {};
+  const rest: string[] = [];
   let cmd = '';
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith('--')) {
       const [k, inline] = a.slice(2).split('=', 2) as [string, string | undefined];
       if (inline !== undefined) opts[k] = inline;
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--')) opts[k] = argv[++i]!;
+      else if (!SWITCHES.has(k) && argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--')) opts[k] = argv[++i]!;
       else opts[k] = true;
     } else if (a === '-h') opts.help = true;
     else if (a === '-v') opts.version = true;
     else if (!cmd) cmd = a;
+    else rest.push(a);
   }
-  return { cmd: cmd || 'serve', opts };
+  return { cmd: cmd || 'serve', opts, rest };
 }
 
 const str = (v: string | true | undefined): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -77,7 +94,7 @@ function openLab(dataDir: string): { db: DB; file: string } {
 }
 
 async function main(): Promise<void> {
-  const { cmd, opts } = parseArgs(process.argv.slice(2));
+  const { cmd, opts, rest } = parseArgs(process.argv.slice(2));
   if (opts.help || cmd === 'help') { process.stdout.write(HELP); return; }
   if (opts.version || cmd === 'version') { process.stdout.write(`${VERSION}\n`); return; }
 
@@ -101,7 +118,7 @@ async function main(): Promise<void> {
       if (answersFile && cmd !== 'demo') throw new Error('--answers only works with the demo command');
       const llmFallback = cmd === 'demo' ? replayClient(answersFile ? loadRecordings(path.resolve(answersFile)) : DEMO_ANSWERS, { delayMs: 350 }) : undefined;
       const llmWrap = recordFile ? (c: LlmClient) => recordingClient(c, path.resolve(recordFile)) : undefined;
-      const app = createApp({ db, dataDir, runner, webDir, secureCookies: !!opts['https-only'], llmFallback, llmWrap, replayDelayMs: 350 });
+      const app = createApp({ db, dataDir, runner, webDir, secureCookies: !!opts['https-only'] || /^(1|true|yes|on)$/i.test(process.env.SAMPLESTEAD_HTTPS_ONLY ?? ''), llmFallback, llmWrap, replayDelayMs: 350 });
       const port = Number(str(opts.port) ?? process.env.PORT ?? 4173);
       const hostname = str(opts.host) ?? process.env.HOST ?? '127.0.0.1';
       const server = serve({ fetch: app.fetch, port, hostname }, () => {
@@ -119,6 +136,29 @@ async function main(): Promise<void> {
       if (cmd === 'serve' && !opts['no-backup'] && process.env.SAMPLESTEAD_BACKUP !== 'off') {
         const tick = () => { try { const b = backupIfDue(db, dataDir); if (b) console.log(`Daily backup written: backups/${b.file}`); } catch (e) { console.error('The daily backup failed:', e instanceof Error ? e.message : e); } };
         setTimeout(tick, 5000).unref();
+        setInterval(tick, 3600_000).unref();
+      }
+      // with SAMPLESTEAD_FULL_BACKUP_DIR set: one full, checked backup a day into that folder, the newest few kept.
+      // It runs as a separate process, so a large lab does not hold up the people using the server.
+      const fullDir = process.env.SAMPLESTEAD_FULL_BACKUP_DIR;
+      if (cmd === 'serve' && fullDir && !opts['no-backup'] && process.env.SAMPLESTEAD_BACKUP !== 'off') {
+        const keep = Math.max(1, Math.floor(Number(process.env.SAMPLESTEAD_FULL_BACKUP_KEEP)) || 7);
+        let running = false;
+        const tick = () => {
+          if (running || userCount(db) === 0 || !fullBackupDue(path.resolve(fullDir))) return;
+          running = true;
+          const child = spawn(process.execPath, [...process.execArgv, process.argv[1]!, 'backup', '--full', '--data', dataDir, '--out', path.resolve(fullDir) + path.sep, '--keep', String(keep)], { stdio: ['ignore', 'pipe', 'pipe'] });
+          let said = '';
+          child.stdout.on('data', (d: Buffer) => { said += d; });
+          child.stderr.on('data', (d: Buffer) => { said += d; });
+          child.on('error', (e) => { running = false; console.error('The daily full backup could not start:', e.message); });
+          child.on('close', (code) => {
+            running = false;
+            if (code === 0) console.log(`Daily full backup written and checked: ${said.split('\n')[0]?.replace(/^Wrote /, '') ?? ''}`);
+            else console.error(`The daily full backup failed:\n${said.trim()}`);
+          });
+        };
+        setTimeout(tick, 15_000).unref();
         setInterval(tick, 3600_000).unref();
       }
       // one anchor a day while a timestamping service is set up, and an hourly look for outstanding confirmations
@@ -147,18 +187,61 @@ async function main(): Promise<void> {
     case 'export': {
       const { db } = openLab(dataDir);
       const format = str(opts.format) ?? 'json';
-      if (format !== 'json' && format !== 'eln') throw new Error('--format must be json or eln');
-      const out = path.resolve(str(opts.out) ?? path.join(dataDir, `samplestead-export-${new Date().toISOString().slice(0, 10)}.${format}`));
-      fs.writeFileSync(out, format === 'json' ? JSON.stringify(exportJson(db), null, 2) : exportEln(db, dataDir));
-      console.log(`Wrote ${out}`);
-      db.close();
+      if (!['json', 'eln', 'crate', 'folder'].includes(format)) throw new Error('--format must be json, eln, crate or folder');
+      const base = `samplestead-export-${new Date().toISOString().slice(0, 10)}`;
+      const out = path.resolve(str(opts.out) ?? path.join(dataDir, format === 'folder' ? base : `${base}.${format === 'crate' ? 'crate.zip' : format}`));
+      try {
+        if (format === 'folder') console.log(`Wrote ${writeCrateFolder(db, dataDir, out).files} files to ${out}`);
+        else {
+          fs.writeFileSync(out, format === 'json' ? JSON.stringify(exportJson(db), null, 2) : format === 'eln' ? exportEln(db, dataDir) : exportCrateZip(db, dataDir));
+          console.log(`Wrote ${out}`);
+        }
+      } finally { db.close(); }
       return;
     }
     case 'backup': {
+      const check = str(opts.verify);
+      if (opts.verify === true) throw new Error('Give the backup to check: samplestead backup --verify FILE');
+      if (check) {
+        const r = verifyBackupArchive(path.resolve(check));
+        for (const line of describeReport(r)) console.log(line);
+        process.exitCode = r.ok ? 0 : 1;
+        return;
+      }
+      if (opts.full) {
+        if (!fs.existsSync(path.join(dataDir, 'lab.db'))) throw new Error(`There is no lab in ${dataDir}`);
+        const { db } = openLab(dataDir);
+        // --out names the file, or a folder (existing, or written with a slash at its end) that gets a dated file
+        const given = str(opts.out);
+        const intoFolder = !!given && (/[\\/]$/.test(given) || (fs.existsSync(given) && fs.statSync(given).isDirectory()));
+        const out = intoFolder ? path.join(path.resolve(given), backupArchiveName()) : path.resolve(given ?? path.join(dataDir, 'backups', backupArchiveName()));
+        try {
+          // the note goes into the history first, so the backup holds it
+          tx(db, () => audit({ db, actor: { id: null, name: 'command line' }, via: 'system', dataDir }, 'backup', 'settings', null, null, { kind: 'full', file: path.basename(out) }));
+          writeBackupArchive(db, dataDir, out);
+        } finally { db.close(); }
+        console.log(`Wrote ${out} (${Math.max(1, Math.round(fs.statSync(out).size / 1024))} KB)`);
+        // a backup that was never read back is a hope, so it is read back now
+        const r = verifyBackupArchive(out);
+        for (const line of describeReport(r)) console.log(line);
+        const keep = Number(str(opts.keep));
+        if (r.ok && Number.isInteger(keep) && keep > 0) for (const f of pruneBackupArchives(path.dirname(out), keep)) console.log(`Removed the older backup ${f}`);
+        process.exitCode = r.ok ? 0 : 1;
+        return;
+      }
       const { db } = openLab(dataDir);
       const b = makeBackup(db, dataDir, { stamp: true });
       console.log(`Wrote ${path.join(dataDir, 'backups', b.file)} (${Math.round(b.size / 1024)} KB)`);
       db.close();
+      return;
+    }
+    case 'restore': {
+      const file = rest[0];
+      if (!file) throw new Error('Give the backup to restore: samplestead restore FILE --data DIR');
+      const r = restoreBackupArchive(path.resolve(file), dataDir, { force: !!opts.force });
+      for (const line of describeReport(r.report)) console.log(line);
+      if (r.setAside) console.log(`The lab that was in ${dataDir} was moved to ${r.setAside}.`);
+      console.log(`Restored into ${dataDir}. The audit trail is intact (${r.audit.count} entries, the newest records this restore). Everyone has to sign in again.`);
       return;
     }
     case 'verify': {

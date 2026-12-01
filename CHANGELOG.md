@@ -2,6 +2,34 @@
 
 Changes that matter to someone running samplestead. Dates are release dates.
 
+## 0.6.0 (2026-12-01)
+
+Running it for a lab: Docker, backups that are checked, single sign-on, a described API and open-format exports. The guides are in [docs/admin](docs/admin/README.md). As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
+
+### Added
+
+- **Full backups.** `samplestead backup --full` writes the database, every attached file and every anchor proof into one plain tar archive, with a manifest that holds the SHA-256 of each file and the newest hash of the audit trail. The archive is read back and checked as soon as it is written. `samplestead backup --verify FILE` checks any archive without a lab. Settings, Export and backup, offers the same archive as a download.
+- **Restore.** `samplestead restore FILE --data DIR` checks the archive first: every file against the manifest, the audit trail from its first entry, where the trail ends, every signature, every attached file and every anchor. An archive that fails restores nothing. A restored lab gets one new audit entry that records the restore, and sessions from before the backup are ended. An existing lab is only replaced with `--force`, and is then moved aside, not deleted.
+- **A daily full backup.** With `SAMPLESTEAD_FULL_BACKUP_DIR` set, the server writes and checks one full backup a day in that folder and keeps the newest `SAMPLESTEAD_FULL_BACKUP_KEEP` (default 7).
+- **Docker.** `docker compose up -d` starts a lab with its data in a volume and a daily full backup in `./backups`. The image runs as an unprivileged user, has a health check, and takes any samplestead command (`backup`, `restore`, `verify`, `export`). A workflow builds and tries the image for amd64 and arm64 on every pull request and pushes it to the GitHub container registry on a release.
+- **Single sign-on with OpenID Connect**, optional and off by default (Settings, People, Single sign-on, or `SAMPLESTEAD_OIDC_*`). The authorization code flow with PKCE. The ID token's signature, issuer, audience, expiry and nonce are checked. By default only people who already have an account get in. Creating accounts on first sign-in and a list of allowed email domains are settings. Sign-ins and refusals are written to the audit trail.
+- **A description of the HTTP API.** `GET /api/openapi.json` is an OpenAPI 3.1 document of every route, and `GET /api/docs` is the same as a page. `GET /api/health` is for health checks.
+- **An open-format export.** `samplestead export --format crate` (or `folder`), and a button in Settings: an RO-Crate 1.1 with every table as CSV, a Frictionless data package that describes the tables and their keys, entries and protocol versions as Markdown, the attached files, and the anchor proofs.
+- `SAMPLESTEAD_HTTPS_ONLY=1` does what `--https-only` does, for containers. `SAMPLESTEAD_PUBLIC_URL` tells the server the address people use for it.
+
+### Changed
+
+- The Docker compose file keeps the lab in a named volume (`samplestead-data`) instead of the folder `./samplestead-data`. If you ran the earlier compose file and want to keep using that folder, change the volume line back to `./samplestead-data:/data`. The container now makes a folder mounted from the host writable for the user it runs as, which the earlier image did not.
+- Signing a record with an account that has no password answers "This account has no password yet" instead of counting a wrong password.
+
+### Worth knowing before you upgrade
+
+- The database moves to schema version 6 on first start. Take a backup first. The upgrade adds one table for single sign-on identities and changes no existing record.
+- Single sign-on does not replace the password at signing. A person whose account was made by single sign-on sets a password under Settings, Your account, before they can lock, review or approve.
+- A full backup holds everything, including password hashes and a saved model key, and is not encrypted. Keep it as safe as the data folder.
+- Single sign-on has been tested against a stand-in identity provider, not against a real one. Try it on a test lab first.
+- The API description covers requests. Responses are not described field by field yet.
+
 ## 0.5.0 (2026-11-30)
 
 Anchoring of the audit trail. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).

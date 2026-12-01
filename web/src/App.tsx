@@ -22,7 +22,7 @@ import { Icon, IconName, Wordmark } from './brand/icons';
 import { LlmState, Me, Toasts, href, useRoute } from './ui';
 import { ViewEnvProvider } from './views/View';
 
-interface AppState { version: string; setup_needed: boolean; user: Me | null; llm: LlmState | null }
+interface AppState { version: string; setup_needed: boolean; user: Me | null; llm: LlmState | null; sso?: { label: string } | null }
 const Session = createContext<{ me: Me; llm: LlmState; refresh: () => void }>(null as never);
 export const useSession = () => useContext(Session);
 
@@ -96,7 +96,7 @@ export function App() {
   }, []);
   if (error) return <div className="center-page"><div className="notice error">The server cannot be reached: {error}</div></div>;
   if (!state) return <div className="center-page"><span className="spinner" /></div>;
-  if (!state.user) return <><LoginPage setup={state.setup_needed} onDone={refresh} /><Toasts /></>;
+  if (!state.user) return <><LoginPage setup={state.setup_needed} sso={state.sso ?? null} onDone={refresh} /><Toasts /></>;
 
   const [section = 'today', a, b] = route.path;
   let page: ReactNode;

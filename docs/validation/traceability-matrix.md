@@ -37,6 +37,8 @@ Each requirement from [requirements.md](requirements.md), the clauses it relates
 | URS-RI-07 | §11.10(a) | 7.11.2, 7.11.3 d) | upgrades a lab from the previous release without breaking its audit trail, and protects its locked entries | IQ-7 |
 | URS-RI-08 | §11.10(a) | 7.11.3 b) | detects an attached file that was changed or removed on disk | OQ-RI-4 |
 | URS-RI-09 | §11.10(a), §11.70 | 7.11.2, 7.11.3 d) | keeps every signature, and its protection, when the signature table is rebuilt in an upgrade | IQ-7 |
+| URS-RI-10 | §11.10(c) | 7.11.3 b), 8.4.2 | checks a full backup file by file and record by record, and restores nothing from one that fails | OQ-RI-6 |
+| URS-RI-11 | §11.10(c), §11.10(e) | 7.11.3 b), 8.4.2 | restores a lab with its audit trail unchanged, records the restore, and never replaces a lab unasked | OQ-RI-6 |
 | URS-AC-01 | §11.10(d), §11.100(a), §11.300(a) | 7.11.3 a) | keeps usernames unique and deactivates accounts instead of deleting them | OQ-AC-1 |
 | URS-AC-02 | §11.10(d), (g) | 7.11.3 a), 8.4.2 | serves nothing without a sign-in and keeps admin functions from members | OQ-AC-2 |
 | URS-AC-03 | §11.200(a)(3) | 7.11.3 a) | stores passwords only as salted scrypt hashes and refuses short ones | OQ-AC-3 |
@@ -46,6 +48,8 @@ Each requirement from [requirements.md](requirements.md), the clauses it relates
 | URS-AC-07 | §11.200(a)(3), §11.300(c) |  | ends every session of an account when its password changes | OQ-AC-7 |
 | URS-AC-08 | §11.10(g) | 7.11.3 a) | keeps credentials, sessions and settings out of reach of the assistant | OQ-AC-8 |
 | URS-AC-09 | §11.10(g) |  | checks the current password, without opening a session, before a password change | OQ-AC-7 |
+| URS-AC-10 | §11.10(d) | 7.11.3 a) | is off until an admin sets it up, and then gives a session only for an ID token it can verify | OQ-AC-9 |
+| URS-AC-11 | §11.10(d), §11.200(a)(1), §11.300(d) | 7.11.3 a) | ties an identity to one account, records sign-ins and refusals, and still asks for a password to sign | OQ-AC-9 |
 
 ## Requirements by clause
 
@@ -55,9 +59,9 @@ The same matrix read the other way, for the clauses that have at least one softw
 |---|---|
 | §11.10(a) | URS-AT-03, URS-AT-10, URS-RI-07, URS-RI-08, URS-RI-09 |
 | §11.10(b) | URS-AT-05, URS-RI-06 |
-| §11.10(c) | URS-AT-07, URS-AT-10, URS-RI-02, URS-RI-04, URS-RI-05 |
-| §11.10(d) | URS-AC-01, URS-AC-02, URS-AC-06 |
-| §11.10(e) | URS-AT-01, URS-AT-02, URS-AT-03, URS-AT-04, URS-AT-05, URS-AT-06, URS-AT-07, URS-AT-08, URS-AT-09, URS-AT-10 |
+| §11.10(c) | URS-AT-07, URS-AT-10, URS-RI-02, URS-RI-04, URS-RI-05, URS-RI-10, URS-RI-11 |
+| §11.10(d) | URS-AC-01, URS-AC-02, URS-AC-06, URS-AC-10, URS-AC-11 |
+| §11.10(e) | URS-AT-01, URS-AT-02, URS-AT-03, URS-AT-04, URS-AT-05, URS-AT-06, URS-AT-07, URS-AT-08, URS-AT-09, URS-AT-10, URS-RI-11 |
 | §11.10(f) | URS-ES-05, URS-ES-09, URS-RI-01 |
 | §11.10(g) | URS-ES-04, URS-ES-07, URS-ES-10, URS-AC-02, URS-AC-08, URS-AC-09 |
 | §11.10(k) | URS-RI-03 |
@@ -65,9 +69,9 @@ The same matrix read the other way, for the clauses that have at least one softw
 | §11.50(b) | URS-ES-03, URS-ES-06, URS-RI-06 |
 | §11.70 | URS-ES-03, URS-ES-08, URS-RI-02, URS-RI-09 |
 | §11.100(a) | URS-AC-01 |
-| §11.200(a)(1) | URS-ES-01, URS-ES-06, URS-ES-10 |
+| §11.200(a)(1) | URS-ES-01, URS-ES-06, URS-ES-10, URS-AC-11 |
 | §11.200(a)(2) | URS-ES-04 |
 | §11.200(a)(3) | URS-AC-03, URS-AC-07 |
 | §11.300(a) | URS-AC-01 |
 | §11.300(c) | URS-AC-07 |
-| §11.300(d) | URS-AC-04, URS-AC-05 |
+| §11.300(d) | URS-AC-04, URS-AC-05, URS-AC-11 |

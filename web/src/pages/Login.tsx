@@ -3,9 +3,26 @@ import { api } from '../api';
 import { Wordmark } from '../brand/icons';
 import { Field } from '../ui';
 
-export function LoginPage({ setup, onDone }: { setup: boolean; onDone: () => void }) {
+/** Why a single sign-on did not end in a session. The server keeps the detail in its log and in the history. */
+const SSO_ERRORS: Record<string, string> = {
+  no_account: 'There is no account for you in this lab yet. Ask an admin to add you with the username you have at the sign-in service.',
+  inactive: 'Your account in this lab is deactivated. Ask an admin.',
+  denied: 'The sign-in service confirmed who you are, and this lab does not accept that identity. Ask an admin.',
+  state: 'The sign-in took too long or did not start in this browser. Try again.',
+  token: 'The answer of the sign-in service could not be verified. Try again, and tell an admin if it keeps happening.',
+  provider: 'The sign-in service could not be reached or refused. Try again, and tell an admin if it keeps happening.',
+  not_enabled: 'Single sign-on is not switched on.',
+};
+function ssoError(): string | null {
+  const code = new URLSearchParams(window.location.search).get('sso_error');
+  if (!code) return null;
+  window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  return SSO_ERRORS[code] ?? SSO_ERRORS.provider!;
+}
+
+export function LoginPage({ setup, sso, onDone }: { setup: boolean; sso: { label: string } | null; onDone: () => void }) {
   const [f, setF] = useState({ username: '', display_name: '', password: '' });
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(ssoError);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); onDone(); } catch (e) { setErr(e instanceof Error ? e.message : 'That did not work'); } finally { setBusy(false); } };
   const submit = (e: FormEvent) => { e.preventDefault(); void run(() => api.post(setup ? '/setup' : '/login', f)); };
@@ -25,6 +42,7 @@ export function LoginPage({ setup, onDone }: { setup: boolean; onDone: () => voi
           {err && <div className="notice error" role="alert">{err}</div>}
           <button className="primary" disabled={busy} style={{ justifyContent: 'center' }}>{setup ? 'Create the lab' : 'Sign in'}</button>
         </form>
+        {!setup && sso && <a className="btn" href="/api/auth/oidc/login" style={{ justifyContent: 'center' }}>Sign in with {sso.label}</a>}
         {setup && (
           <div className="card col">
             <div><h2>Try it with a demo lab</h2><p className="muted" style={{ margin: 0 }}>Load a demo lab with cell lines, plasmids, reagents, notebook entries and a dose-response plate. You can explore every page with it.</p></div>

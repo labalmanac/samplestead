@@ -47,6 +47,8 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-RI-07 | A lab created by the previous release upgrades with its audit trail intact, and its locked entries are protected after the upgrade. |
 | URS-RI-08 | An attached file that was changed or removed on disk is detected. |
 | URS-RI-09 | An upgrade that rebuilds the signature table keeps every signature unchanged and still write-protected. |
+| URS-RI-10 | A full backup holds the database, the attached files and the anchor proofs, with a fingerprint of each. A backup in which a file, the audit trail or a signed record no longer matches is reported, and is not restored. |
+| URS-RI-11 | A restore brings the audit trail back unchanged and adds one entry that records the restore. Sessions from before the backup do not work afterwards. A lab is never replaced unless that is asked for, and then it is moved aside, not deleted. |
 
 ## Access control
 
@@ -61,3 +63,5 @@ These are the project's requirements for its own controls. They are a starting p
 | URS-AC-07 | A password change ends every session of the account and is recorded. |
 | URS-AC-08 | The assistant cannot read accounts, sessions or settings, and cannot write. |
 | URS-AC-09 | Changing your own password needs the current password, which is checked without opening a new session. |
+| URS-AC-10 | Single sign-on is off until an admin sets it up. With it on, a session is given only for an ID token that is signed by the configured provider, issued for this server, not expired, and bound to the sign-in that started in the same browser. The client secret never appears in the audit trail. |
+| URS-AC-11 | An identity from the sign-in service is tied to one account, and an account to one identity of that service. Sign-ins and refusals through single sign-on are written to the audit trail. An account without a password cannot sign a record. |

@@ -1,16 +1,44 @@
+# One command:  docker compose up -d      then open http://localhost:4173
+#
+# The lab lives in the "samplestead-data" volume. Once a day a full, checked backup is written to ./backups
+# on this computer, and the newest 7 are kept. Copy that folder somewhere else on a schedule.
+#
+#   docker compose exec samplestead samplestead backup --full --out /backups/   a backup right now
+#   docker compose exec samplestead samplestead verify                          check the audit trail, signatures and files
+#   docker compose run --rm samplestead backup --verify /backups/FILE.tar       check a backup
+#   docker compose down && docker compose run --rm samplestead restore /backups/FILE.tar --force && docker compose up -d
+#
+# More in docs/admin/docker.md and docs/admin/backup-and-restore.md.
 services:
   samplestead:
+    image: ghcr.io/labalmanac/samplestead:latest
     build: .
     ports:
+      # only this computer can reach it. To share it on a network, put an HTTPS proxy in front (docs/admin/docker.md)
       - "127.0.0.1:4173:4173"
     volumes:
-      - ./samplestead-data:/data
-    # Uncomment one block to give the assistant a model.
-    # environment:
-    #   SAMPLESTEAD_LLM_PROVIDER: anthropic
-    #   SAMPLESTEAD_LLM_API_KEY: ${ANTHROPIC_API_KEY}
-    # environment:
-    #   SAMPLESTEAD_LLM_PROVIDER: ollama
-    #   SAMPLESTEAD_LLM_BASE_URL: http://host.docker.internal:11434/v1
-    #   SAMPLESTEAD_LLM_MODEL: qwen3:14b
+      - samplestead-data:/data
+      - ./backups:/backups
+    environment:
+      SAMPLESTEAD_FULL_BACKUP_DIR: /backups
+      SAMPLESTEAD_FULL_BACKUP_KEEP: "7"
+      # Behind an HTTPS proxy: the address people type, and Secure session cookies.
+      # SAMPLESTEAD_PUBLIC_URL: https://lab.example.org
+      # SAMPLESTEAD_HTTPS_ONLY: "1"
+      #
+      # A model for the assistant. One of:
+      # SAMPLESTEAD_LLM_PROVIDER: anthropic
+      # SAMPLESTEAD_LLM_API_KEY: ${ANTHROPIC_API_KEY}
+      #
+      # SAMPLESTEAD_LLM_PROVIDER: ollama
+      # SAMPLESTEAD_LLM_BASE_URL: http://host.docker.internal:11434/v1
+      # SAMPLESTEAD_LLM_MODEL: qwen3:14b
+      #
+      # Single sign-on with OpenID Connect (docs/admin/single-sign-on.md). Off unless set here or in Settings.
+      # SAMPLESTEAD_OIDC_ISSUER: https://login.example.org/realms/lab
+      # SAMPLESTEAD_OIDC_CLIENT_ID: samplestead
+      # SAMPLESTEAD_OIDC_CLIENT_SECRET: ${SAMPLESTEAD_OIDC_CLIENT_SECRET}
     restart: unless-stopped
+
+volumes:
+  samplestead-data:
