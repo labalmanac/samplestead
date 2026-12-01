@@ -3,6 +3,9 @@ import { createUser, setSetting, userCount } from './auth.js';
 import { createDashboard, pinView } from './dashboards.js';
 import { DB, bad, run, tx } from './db.js';
 import { receiveOrder, recordEvent, requestOrder, reviewEntry, saveTemplate, setOrderStatus } from './extras.js';
+import { addSchedule, createEquipment, logEquipmentEvent } from './equipment.js';
+import { addAction, closeDeviation, raiseDeviation, requestChange, resolveAction } from './quality.js';
+import { recordTraining } from './training.js';
 import { addProtocolVersion, approveProtocolVersion, createEntry, createProtocol, lockEntry } from './notebook.js';
 import { ResultRowInput, createResultSet } from './results.js';
 import { aliquot, createLocation, createSample, createType, updateSample } from './samples.js';
@@ -337,6 +340,48 @@ export function seedDemo(db: DB, dataDir: string): { username: string; password:
     saveTemplate(D, { name: 'Cell thaw record', body_md: '## Vial\n\nCode: \nPassage: \n\n## Thaw\n\n- Time out of the freezer: \n- Medium: \n- Flask: \n\n## Viability\n\n| Count | Live | Dead | Viability |\n| --- | --- | --- | --- |\n| 1 |  |  |  |\n\n## Notes\n' });
     saveTemplate(D, { name: 'Weekly stock check', body_md: '## Expired\n\n## Running low\n\n## Ordered\n\n## Notes\n' });
     reviewEntry(M, entryIds[6], { password: pw.get(M), comment: 'Raw file and plate layout checked against the result set.' });
+    /* equipment, training, a deviation and a change request */
+    const A: Ctx = { ...D, actor: { ...D.actor, role: 'admin' } };
+    const reader = createEquipment(D, { name: 'Plate reader', kind: 'Plate reader', manufacturer: 'BMG Labtech', model: 'CLARIOstar Plus', serial: '430-2871', location_id: room.id });
+    const pipette = createEquipment(M, { name: 'Pipette P200', kind: 'Pipette', manufacturer: 'Gilson', model: 'Pipetman P200', serial: 'KL45127', location_id: room.id });
+    const incubator = createEquipment(D, { name: 'CO2 incubator 1', kind: 'Incubator', manufacturer: 'Thermo Scientific', model: 'Heracell 150i', serial: '41988123', location_id: room.id });
+    createEquipment(D, { name: 'Freezer A (-80 °C)', kind: 'Freezer', manufacturer: 'Eppendorf', model: 'CryoCube F570', serial: 'F570-10442', location_id: freezer.id, notes: 'Temperature alarm goes to the facility desk.' });
+    const sched = (who: Ctx, eq: { id: number }, kind: string, name: string, interval: number, lastDone: number, result?: string, certificate?: string) => {
+      const e = addSchedule(who, eq.id, { kind, name, interval_days: interval, next_due: day(lastDone) });
+      return logEquipmentEvent(who, eq.id, { schedule_id: e.schedules.find((x) => x.name === name)!.id, performed_on: day(lastDone), result, certificate, performed_by: certificate ? 'Service engineer' : undefined });
+    };
+    sched(D, reader, 'calibration', 'Annual calibration', 365, -345, 'pass', 'CAL-2025-1187');
+    sched(J, reader, 'verification', 'Luminescence check plate', 30, -12, 'pass');
+    sched(M, pipette, 'calibration', 'Gravimetric calibration', 180, -186, 'adjusted', 'PIP-0623');
+    sched(D, incubator, 'verification', 'CO2 and temperature check', 90, -40, 'pass');
+    sched(D, incubator, 'maintenance', 'Clean and change the HEPA filter', 180, -100);
+    recordTraining(A, { user_id: maria.id, protocol_id: thaw.id, trained_on: day(-200) }, { password: DEMO_PASSWORD, comment: 'Shown and watched once.' });
+    recordTraining(A, { user_id: jun.id, protocol_id: thaw.id, trained_on: day(-150) }, { password: DEMO_PASSWORD });
+    recordTraining(A, { user_id: jun.id, protocol_id: ctg.id, trained_on: day(-351), expires_on: day(14) }, { password: DEMO_PASSWORD, comment: 'Yearly refresher.' });
+    recordTraining(A, { user_id: maria.id, protocol_id: ctg.id, trained_on: day(-90), expires_on: day(275) }, { password: DEMO_PASSWORD });
+    const dev = raiseDeviation(M, {
+      title: 'Pipette P200 used after its calibration date', occurred_on: day(-3), severity: 'minor', equipment_id: pipette.id,
+      description: 'The gravimetric calibration of the P200 fell due last week. The pipette was used for the compound dilutions on Monday before anyone noticed.',
+    });
+    addAction(M, dev.id, { kind: 'correction', description: 'Calibrate the P200 and compare with the last result. Repeat the dilutions if it is out of tolerance.', owner_id: jun.id, due_on: day(4) });
+    addAction(D, dev.id, { kind: 'preventive', description: 'Look at the Today page for due equipment at the Monday meeting.', owner_id: demo.id, due_on: day(10) });
+    const closed = raiseDeviation(J, {
+      title: 'Freezer A door left ajar overnight', occurred_on: day(-41), severity: 'major',
+      description: 'The door of Freezer A was not latched. The display showed -61 °C at 07:40. The alarm did not reach anyone.',
+      root_cause: 'The latch needs a firm push when the top shelf is full. The alarm contact list still named a colleague who has left.',
+    });
+    addAction(J, closed.id, { kind: 'correction', description: 'Check every box on the top shelf for thawed vials.', owner_id: jun.id, due_on: day(-40) });
+    addAction(D, closed.id, { kind: 'corrective', description: 'Update the alarm contact list and test the alarm.', owner_id: demo.id, due_on: day(-34) });
+    const acts = db.prepare('SELECT id FROM capa_action WHERE deviation_id = ? ORDER BY id').all(closed.id) as { id: number }[];
+    resolveAction(J, acts[0]!.id, { status: 'done', outcome: 'All vials frozen solid. Nothing discarded.' });
+    resolveAction(D, acts[1]!.id, { status: 'done', outcome: 'List updated. Test alarm reached two phones within a minute.' });
+    closeDeviation(A, closed.id, { password: DEMO_PASSWORD, comment: 'No sample affected.' });
+    requestChange(M, {
+      protocol_id: thaw.id, title: 'Count cells before seeding', retraining: false,
+      reason: 'Two thaws last month were seeded too thin because the vial held fewer cells than the label said.',
+      impact: 'Adds five minutes to a thaw. No effect on entries already written.',
+      proposed_body_md: `${(db.prepare('SELECT body_md FROM protocol_version WHERE protocol_id = ? ORDER BY version DESC LIMIT 1').get(thaw.id) as { body_md: string }).body_md}\n\nBefore seeding, count the cells with trypan blue and write the viability into the entry.`,
+    });
     // marks this database as the demo lab: with no model connected, Ask replays recorded answers for it
     setSetting(db, 'demo_lab', true);
     return { username: DEMO_USER, password: DEMO_PASSWORD };

@@ -2,6 +2,27 @@
 
 Changes that matter to someone running samplestead. Dates are release dates.
 
+## 0.7.0 (2026-12-01)
+
+Lab workflow records: equipment, training, deviations, change control and instrument files. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
+
+### Added
+
+- **Equipment.** A record per instrument with a code, a status and schedules for calibration, verification and maintenance. Each instrument has a log that cannot be edited. Logging work against a schedule moves its due date on by the interval. A failed calibration or verification takes the instrument out of service. The Today page lists what is due within 30 days and what is overdue.
+- **Equipment on entries.** A notebook entry names the equipment it used. The link is part of what the entry's signature covers. An instrument that is out of service cannot be named in a new entry.
+- **Training records.** An admin records that a person was trained on a protocol, and signs it. A record has an optional expiry date, is never edited, and can be withdrawn with a reason. The Training page shows who is trained on the current version of each protocol.
+- **Deviations with corrective and preventive actions.** Anyone raises a deviation and points it at an entry, an instrument, a protocol or a sample. Actions have an owner, a due date and a written outcome. An admin closes a deviation by signing, once it has a root cause and no open action. A closed deviation is write-protected in the database.
+- **Change control for protocols.** A change request holds the reason, the impact and the proposed text. An admin other than the person who asked approves it by signing, and the approval writes the proposed text as the next version, approved. A change request can say that people have to be trained again.
+- **Instrument files on entries.** "Add instrument file" on an entry attaches a plate reader export unchanged and reads every plate grid in it, with the settings lines around them, into a result set that points at the entry, the file and the instrument. A plate layout can be given with it.
+- **Three rules an admin can switch on** (Settings, People, Sign-in and approvals), all off by default: a protocol changes only through an approved change request, an entry that follows a protocol is written, locked and reviewed only by people with current training on it, and an entry names only equipment whose calibration is not overdue.
+- The assistant can read the new tables, the JSON export includes them, and `samplestead verify` checks the new signatures with the others.
+
+### Worth knowing before you upgrade
+
+- The database moves to schema version 7 on first start. Take a backup first. The upgrade adds tables, adds one column each to protocol versions and result sets, and rebuilds the signature table to accept the new kinds of record. Existing signatures are carried over unchanged.
+- The demo lab now has four instruments, training records, two deviations and an open change request.
+- Calibration certificates are not uploaded to the equipment record. Attach the file to a notebook entry, sign it there, and point the log entry at that entry.
+
 ## 0.6.0 (2026-12-01)
 
 Running it for a lab: Docker, backups that are checked, single sign-on, a described API and open-format exports. The guides are in [docs/admin](docs/admin/README.md). As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).

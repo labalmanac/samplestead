@@ -2,7 +2,10 @@ import { ReactNode, createContext, useContext, useEffect, useState } from 'react
 import { api } from './api';
 import { AskPage } from './pages/Ask';
 import { AuditPage } from './pages/Audit';
+import { ChangesPage } from './pages/Changes';
 import { DashboardsPage } from './pages/Dashboards';
+import { DeviationsPage } from './pages/Deviations';
+import { EquipmentPage } from './pages/Equipment';
 import { ImportPage } from './pages/Import';
 import { InventoryPage } from './pages/Inventory';
 import { LabelsPage } from './pages/Labels';
@@ -10,6 +13,7 @@ import { LoginPage } from './pages/Login';
 import { OrdersPage } from './pages/Orders';
 import { ScanPage } from './pages/Scan';
 import { TodayPage } from './pages/Today';
+import { TrainingPage } from './pages/Training';
 import { EntryPage, NotebookPage } from './pages/Notebook';
 import { ProtocolsPage } from './pages/Protocols';
 import { ResultPage, ResultsPage } from './pages/Results';
@@ -31,6 +35,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'bench', items: [['today', 'Today', 'today'], ['ask', 'Ask', 'ask'], ['dashboards', 'Dashboards', 'dash'], ['scan', 'Scan', 'scan']] },
   { group: 'stock', items: [['samples', 'Samples', 'samples'], ['storage', 'Storage', 'storage'], ['inventory', 'Inventory', 'inventory'], ['orders', 'Orders', 'orders']] },
   { group: 'records', items: [['notebook', 'Notebook', 'notebook'], ['protocols', 'Protocols', 'protocols'], ['results', 'Results', 'results'], ['audit', 'History', 'audit']] },
+  { group: 'quality', items: [['equipment', 'Equipment', 'equipment'], ['training', 'Training', 'training'], ['deviations', 'Deviations', 'deviations'], ['changes', 'Change control', 'changes']] },
   { group: 'setup', items: [['import', 'Import', 'import'], ['types', 'Sample types', 'types'], ['settings', 'Settings', 'settings']] },
 ];
 
@@ -113,6 +118,10 @@ export function App() {
     case 'protocols': page = <ProtocolsPage id={a ? (a === 'new' ? 'new' : Number(a)) : null} />; break;
     case 'results': page = a ? <ResultPage id={Number(a)} /> : <ResultsPage />; break;
     case 'import': page = <ImportPage kind={a === 'results' ? 'results' : 'samples'} entryId={b ?? route.query.get('entry')} />; break;
+    case 'equipment': page = <EquipmentPage id={a ? Number(a) : null} />; break;
+    case 'training': page = <TrainingPage />; break;
+    case 'deviations': page = <DeviationsPage id={a ? Number(a) : null} query={route.query} />; break;
+    case 'changes': page = <ChangesPage id={a ? (a === 'new' ? 'new' : Number(a)) : null} protocolId={route.query.get('protocol')} />; break;
     case 'types': page = <TypesPage />; break;
     case 'audit': page = <AuditPage />; break;
     case 'settings': page = <SettingsPage />; break;

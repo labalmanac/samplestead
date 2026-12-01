@@ -82,11 +82,17 @@ function People() {
   );
 }
 
+const RULES = [
+  ['require_change_control', 'A protocol changes only through a change request that another admin has approved'],
+  ['require_training', 'An entry that follows a protocol is written, locked and reviewed only by people with current training on it'],
+  ['require_equipment_in_calibration', 'An entry names only equipment whose calibration is not overdue'],
+] as const;
 function Security() {
-  const cfg = useLoad<{ session_idle_minutes: number; require_approved_protocols: boolean }>(() => api.get('/settings/security'), []);
+  const cfg = useLoad<{ session_idle_minutes: number; require_approved_protocols: boolean } & Record<(typeof RULES)[number][0], boolean>>(() => api.get('/settings/security'), []);
+  const [rules, setRules] = useState<Record<string, boolean>>({});
   const [idle, setIdle] = useState('');
   const [approved, setApproved] = useState(false);
-  useEffect(() => { if (cfg.data) { setIdle(String(cfg.data.session_idle_minutes)); setApproved(cfg.data.require_approved_protocols); } }, [cfg.data]);
+  useEffect(() => { if (cfg.data) { setIdle(String(cfg.data.session_idle_minutes)); setApproved(cfg.data.require_approved_protocols); setRules(Object.fromEntries(RULES.map(([k]) => [k, cfg.data![k]]))); } }, [cfg.data]);
   if (!cfg.data) return <Loading what={cfg} />;
   return (
     <div className="card col">
@@ -95,7 +101,8 @@ function Security() {
         <Field label="Sign out after minutes without activity" hint="0 keeps people signed in for 30 days"><input type="number" min={0} max={43200} step={1} value={idle} onChange={(e) => setIdle(e.target.value)} /></Field>
       </div>
       <label className="row"><input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} /><span>An entry can only follow a protocol version that an admin has approved</span></label>
-      <div><button disabled={idle === String(cfg.data.session_idle_minutes) && approved === cfg.data.require_approved_protocols} onClick={async () => { const r = await attempt(() => api.put('/settings/security', { session_idle_minutes: Number(idle), require_approved_protocols: approved }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
+      {RULES.map(([k, label]) => <label key={k} className="row"><input type="checkbox" checked={!!rules[k]} onChange={(e) => setRules({ ...rules, [k]: e.target.checked })} /><span>{label}</span></label>)}
+      <div><button disabled={idle === String(cfg.data.session_idle_minutes) && approved === cfg.data.require_approved_protocols && RULES.every(([k]) => !!rules[k] === cfg.data![k])} onClick={async () => { const r = await attempt(() => api.put('/settings/security', { session_idle_minutes: Number(idle), require_approved_protocols: approved, ...rules }), 'Saved'); if (r) cfg.set(r); }}>Save</button></div>
     </div>
   );
 }

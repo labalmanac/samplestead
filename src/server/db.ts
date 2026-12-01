@@ -24,6 +24,8 @@ export type DB = DatabaseSyncType;
  * - Finished records are held by triggers as well as by the application code:
  *   a locked entry, its sample links and files, protocol versions, reviews,
  *   signatures, attachments and result values cannot be changed in place.
+ * - The same holds for the quality records: equipment log entries, training records, closed deviations with
+ *   their actions, decided change requests, and the equipment named by a locked entry.
  */
 const MIGRATIONS: string[] = [
   `
@@ -377,6 +379,167 @@ const MIGRATIONS: string[] = [
     UNIQUE (issuer, subject)
   );
   CREATE INDEX auth_identity_user ON auth_identity(user_id);
+  `,
+  /* 7: equipment with schedules, training records, deviations with their actions, change control, instrument files */
+  `
+  CREATE TABLE equipment (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    manufacturer TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    serial TEXT NOT NULL DEFAULT '',
+    location_id INTEGER REFERENCES location(id),
+    status TEXT NOT NULL DEFAULT 'in_service' CHECK (status IN ('in_service','out_of_service','retired')),
+    notes TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES auth_user(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE equipment_schedule (
+    id INTEGER PRIMARY KEY,
+    equipment_id INTEGER NOT NULL REFERENCES equipment(id),
+    kind TEXT NOT NULL CHECK (kind IN ('calibration','verification','maintenance')),
+    name TEXT NOT NULL,
+    interval_days INTEGER NOT NULL CHECK (interval_days > 0),
+    next_due TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX equipment_schedule_equipment ON equipment_schedule(equipment_id);
+  CREATE TABLE equipment_event (
+    id INTEGER PRIMARY KEY,
+    equipment_id INTEGER NOT NULL REFERENCES equipment(id),
+    schedule_id INTEGER REFERENCES equipment_schedule(id),
+    kind TEXT NOT NULL CHECK (kind IN ('calibration','verification','maintenance','repair','note')),
+    performed_on TEXT NOT NULL,
+    result TEXT CHECK (result IN ('pass','adjusted','fail')),
+    performed_by TEXT NOT NULL DEFAULT '',
+    certificate TEXT NOT NULL DEFAULT '',
+    entry_id INTEGER REFERENCES entry(id),
+    note TEXT NOT NULL DEFAULT '',
+    actor_id INTEGER REFERENCES auth_user(id),
+    actor_name TEXT NOT NULL,
+    at TEXT NOT NULL
+  );
+  CREATE INDEX equipment_event_equipment ON equipment_event(equipment_id);
+  CREATE TRIGGER equipment_event_no_update BEFORE UPDATE ON equipment_event BEGIN SELECT RAISE(ABORT, 'an equipment log entry cannot be changed'); END;
+  CREATE TRIGGER equipment_event_no_delete BEFORE DELETE ON equipment_event BEGIN SELECT RAISE(ABORT, 'an equipment log entry cannot be removed'); END;
+
+  CREATE TABLE entry_equipment (
+    entry_id INTEGER NOT NULL REFERENCES entry(id),
+    equipment_id INTEGER NOT NULL REFERENCES equipment(id),
+    PRIMARY KEY (entry_id, equipment_id)
+  );
+  CREATE TRIGGER entry_equipment_locked_no_insert BEFORE INSERT ON entry_equipment WHEN (SELECT status FROM entry WHERE id = NEW.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  CREATE TRIGGER entry_equipment_locked_no_update BEFORE UPDATE ON entry_equipment WHEN (SELECT status FROM entry WHERE id = OLD.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  CREATE TRIGGER entry_equipment_locked_no_delete BEFORE DELETE ON entry_equipment WHEN (SELECT status FROM entry WHERE id = OLD.entry_id) = 'locked' BEGIN SELECT RAISE(ABORT, 'a locked entry cannot be changed'); END;
+  ALTER TABLE result_set ADD COLUMN equipment_id INTEGER REFERENCES equipment(id);
+
+  ALTER TABLE protocol_version ADD COLUMN retrain INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE training_record (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES auth_user(id),
+    protocol_id INTEGER NOT NULL REFERENCES protocol(id),
+    protocol_version_id INTEGER NOT NULL REFERENCES protocol_version(id),
+    trained_on TEXT NOT NULL,
+    expires_on TEXT,
+    trainer_id INTEGER REFERENCES auth_user(id),
+    trainer_name TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    withdrawn_at TEXT,
+    withdrawn_by TEXT,
+    withdrawn_reason TEXT
+  );
+  CREATE INDEX training_record_user ON training_record(user_id, protocol_id);
+  CREATE TRIGGER training_record_no_delete BEFORE DELETE ON training_record BEGIN SELECT RAISE(ABORT, 'a training record cannot be removed'); END;
+  CREATE TRIGGER training_record_fixed BEFORE UPDATE ON training_record
+    WHEN OLD.withdrawn_at IS NOT NULL OR NEW.withdrawn_at IS NULL OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id OR NEW.protocol_id IS NOT OLD.protocol_id
+      OR NEW.protocol_version_id IS NOT OLD.protocol_version_id OR NEW.trained_on IS NOT OLD.trained_on OR NEW.expires_on IS NOT OLD.expires_on
+      OR NEW.trainer_id IS NOT OLD.trainer_id OR NEW.trainer_name IS NOT OLD.trainer_name OR NEW.note IS NOT OLD.note OR NEW.created_at IS NOT OLD.created_at
+    BEGIN SELECT RAISE(ABORT, 'a training record cannot be changed'); END;
+
+  CREATE TABLE deviation (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    occurred_on TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'minor' CHECK (severity IN ('minor','major','critical')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+    root_cause TEXT NOT NULL DEFAULT '',
+    entry_id INTEGER REFERENCES entry(id),
+    equipment_id INTEGER REFERENCES equipment(id),
+    protocol_id INTEGER REFERENCES protocol(id),
+    sample_id INTEGER REFERENCES sample(id),
+    raised_by INTEGER REFERENCES auth_user(id),
+    raised_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  CREATE TABLE capa_action (
+    id INTEGER PRIMARY KEY,
+    deviation_id INTEGER NOT NULL REFERENCES deviation(id),
+    kind TEXT NOT NULL CHECK (kind IN ('correction','corrective','preventive')),
+    description TEXT NOT NULL,
+    owner_id INTEGER REFERENCES auth_user(id),
+    due_on TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')),
+    outcome TEXT NOT NULL DEFAULT '',
+    done_at TEXT,
+    done_by TEXT,
+    created_by INTEGER REFERENCES auth_user(id),
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX capa_action_deviation ON capa_action(deviation_id);
+  CREATE TRIGGER deviation_closed_no_update BEFORE UPDATE ON deviation WHEN OLD.status = 'closed' BEGIN SELECT RAISE(ABORT, 'a closed deviation cannot be changed'); END;
+  CREATE TRIGGER deviation_no_delete BEFORE DELETE ON deviation BEGIN SELECT RAISE(ABORT, 'a deviation cannot be removed'); END;
+  CREATE TRIGGER capa_action_closed_no_insert BEFORE INSERT ON capa_action WHEN (SELECT status FROM deviation WHERE id = NEW.deviation_id) = 'closed' BEGIN SELECT RAISE(ABORT, 'a closed deviation cannot be changed'); END;
+  CREATE TRIGGER capa_action_closed_no_update BEFORE UPDATE ON capa_action WHEN (SELECT status FROM deviation WHERE id = OLD.deviation_id) = 'closed' BEGIN SELECT RAISE(ABORT, 'a closed deviation cannot be changed'); END;
+  CREATE TRIGGER capa_action_no_delete BEFORE DELETE ON capa_action BEGIN SELECT RAISE(ABORT, 'an action cannot be removed'); END;
+
+  CREATE TABLE change_request (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    protocol_id INTEGER NOT NULL REFERENCES protocol(id),
+    base_version INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    impact TEXT NOT NULL DEFAULT '',
+    proposed_body_md TEXT NOT NULL,
+    retraining INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','approved','rejected','withdrawn')),
+    requested_by INTEGER REFERENCES auth_user(id),
+    requested_by_name TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    decided_by_name TEXT,
+    decided_at TEXT,
+    decision_note TEXT NOT NULL DEFAULT '',
+    protocol_version_id INTEGER REFERENCES protocol_version(id)
+  );
+  CREATE TRIGGER change_request_decided_no_update BEFORE UPDATE ON change_request WHEN OLD.status != 'open' BEGIN SELECT RAISE(ABORT, 'a decided change request cannot be changed'); END;
+  CREATE TRIGGER change_request_no_delete BEFORE DELETE ON change_request BEGIN SELECT RAISE(ABORT, 'a change request cannot be removed'); END;
+
+  CREATE TABLE signature_next (
+    id INTEGER PRIMARY KEY,
+    entity TEXT NOT NULL CHECK (entity IN ('entry','protocol_version','attachment','training_record','deviation','change_request')),
+    entity_id INTEGER NOT NULL,
+    signer_id INTEGER NOT NULL REFERENCES auth_user(id),
+    signer_name TEXT NOT NULL,
+    meaning TEXT NOT NULL CHECK (meaning IN ('authorship','responsibility','review','approval')),
+    comment TEXT NOT NULL DEFAULT '',
+    record_hash TEXT NOT NULL,
+    signed_at TEXT NOT NULL,
+    UNIQUE (entity, entity_id, signer_id, meaning)
+  );
+  INSERT INTO signature_next SELECT id, entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at FROM signature;
+  DROP TABLE signature;
+  ALTER TABLE signature_next RENAME TO signature;
+  CREATE INDEX signature_entity ON signature(entity, entity_id);
+  CREATE TRIGGER signature_no_update BEFORE UPDATE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be changed'); END;
+  CREATE TRIGGER signature_no_delete BEFORE DELETE ON signature BEGIN SELECT RAISE(ABORT, 'a signature cannot be removed'); END;
   `,
 ];
 

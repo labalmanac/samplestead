@@ -12,14 +12,15 @@ import { AppError, DB, all, bad, get, notFound, now, run, tx } from './db.js';
  * with both halves of the account: the session that identifies the person and the password only they know.
  * Nothing but a signed-in person can sign: not the assistant, not an MCP client, not an import.
  *
- * Three kinds of record can be signed: a notebook entry (when it is locked and when it is reviewed),
- * a protocol version (approval before use) and an attached file (a report, a certificate, a raw data file).
+ * These kinds of record can be signed: a notebook entry (when it is locked and when it is reviewed),
+ * a protocol version (approval before use), an attached file (a report, a certificate, a raw data file),
+ * a training record (the trainer's sign-off), a deviation (when it is closed) and a change request (when it is approved).
  */
 
 export type Meaning = 'authorship' | 'responsibility' | 'review' | 'approval';
 export const MEANINGS: Meaning[] = ['authorship', 'responsibility', 'review', 'approval'];
-export type SignedEntity = 'entry' | 'protocol_version' | 'attachment';
-export const SIGNED_ENTITIES: SignedEntity[] = ['entry', 'protocol_version', 'attachment'];
+export type SignedEntity = 'entry' | 'protocol_version' | 'attachment' | 'training_record' | 'deviation' | 'change_request';
+export const SIGNED_ENTITIES: SignedEntity[] = ['entry', 'protocol_version', 'attachment', 'training_record', 'deviation', 'change_request'];
 export interface Signature {
   id: number; entity: SignedEntity; entity_id: number; signer_id: number; signer_name: string;
   meaning: Meaning; comment: string; record_hash: string; signed_at: string;
@@ -32,7 +33,11 @@ export function entryHash(db: DB, id: number): string {
   if (!e) throw notFound('Entry');
   const samples = all<{ sample_id: number }>(db, 'SELECT sample_id FROM entry_sample WHERE entry_id = ? ORDER BY sample_id', id).map((r) => r.sample_id);
   const files = all<{ sha256: string; filename: string }>(db, `SELECT sha256, filename FROM attachment WHERE owner_kind = 'entry' AND owner_id = ? ORDER BY id`, id).map((a) => [a.sha256, a.filename]);
-  return sha(['entry', id, e.title, e.entry_date, e.body_md, e.protocol_version_id, samples, files]);
+  const parts: unknown[] = ['entry', id, e.title, e.entry_date, e.body_md, e.protocol_version_id, samples, files];
+  // entries signed before equipment could be linked carry none, and keep the fingerprint they were given
+  const equipment = all<{ equipment_id: number }>(db, 'SELECT equipment_id FROM entry_equipment WHERE entry_id = ? ORDER BY equipment_id', id).map((r) => r.equipment_id);
+  if (equipment.length) parts.push(equipment);
+  return sha(parts);
 }
 /** The fingerprint of any record that can be signed. */
 export function recordHash(db: DB, entity: SignedEntity, id: number): string {
@@ -47,6 +52,23 @@ export function recordHash(db: DB, entity: SignedEntity, id: number): string {
     const a = get<{ sha256: string; filename: string; size: number }>(db, 'SELECT sha256, filename, size FROM attachment WHERE id = ?', id);
     if (!a) throw notFound('Attachment');
     return sha(['attachment', id, a.sha256, a.filename, a.size]);
+  }
+  if (entity === 'training_record') {
+    // a withdrawal is added later and is not part of what the trainer signed
+    const t = get<Record<string, unknown>>(db, 'SELECT user_id, protocol_id, protocol_version_id, trained_on, expires_on, trainer_name, note FROM training_record WHERE id = ?', id);
+    if (!t) throw notFound('Training record');
+    return sha(['training_record', id, t.user_id, t.protocol_id, t.protocol_version_id, t.trained_on, t.expires_on, t.trainer_name, t.note]);
+  }
+  if (entity === 'deviation') {
+    const d = get<Record<string, unknown>>(db, 'SELECT code, title, description, occurred_on, severity, root_cause, entry_id, equipment_id, protocol_id, sample_id FROM deviation WHERE id = ?', id);
+    if (!d) throw notFound('Deviation');
+    const actions = all<Record<string, unknown>>(db, 'SELECT id, kind, description, owner_id, due_on, status, outcome, done_at, done_by FROM capa_action WHERE deviation_id = ? ORDER BY id', id).map((a) => Object.values(a));
+    return sha(['deviation', id, ...Object.values(d), actions]);
+  }
+  if (entity === 'change_request') {
+    const r = get<Record<string, unknown>>(db, 'SELECT code, protocol_id, base_version, title, reason, impact, proposed_body_md, retraining FROM change_request WHERE id = ?', id);
+    if (!r) throw notFound('Change request');
+    return sha(['change_request', id, ...Object.values(r)]);
   }
   throw bad('This kind of record cannot be signed');
 }

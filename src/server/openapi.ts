@@ -78,9 +78,9 @@ op('GET /locations/{id}/free', 'Storage', 'The free positions of a box');
 
 /* notebook */
 op('GET /entries', 'Notebook', 'List and search notebook entries', { query: `q sample_id:integer ${PAGING}` });
-op('POST /entries', 'Notebook', 'Start an entry', { body: 'title! entry_date body_md protocol_version_id:integer sample_ids:array' });
+op('POST /entries', 'Notebook', 'Start an entry', { body: 'title! entry_date body_md protocol_version_id:integer sample_ids:array equipment_ids:array' });
 op('GET /entries/{id}', 'Notebook', 'One entry with its samples, reviews and signatures');
-op('PATCH /entries/{id}', 'Notebook', 'Change a draft entry', { body: 'title entry_date body_md protocol_version_id:integer sample_ids:array' });
+op('PATCH /entries/{id}', 'Notebook', 'Change a draft entry', { body: 'title entry_date body_md protocol_version_id:integer sample_ids:array equipment_ids:array' });
 op('POST /entries/{id}/lock', 'Notebook', 'Sign and lock an entry', { body: SIGN, notes: 'The password is asked again. A locked entry can no longer be changed.' });
 op('POST /entries/{id}/review', 'Notebook', 'Sign a locked entry as its reviewer', { body: SIGN });
 op('GET /templates', 'Notebook', 'Entry templates');
@@ -93,11 +93,44 @@ op('PATCH /protocols/{id}', 'Notebook', 'Archive or restore a protocol', { body:
 op('POST /protocols/{id}/versions', 'Notebook', 'Add a version to a protocol', { body: 'body_md! change_note' });
 op('POST /protocols/versions/{id}/approve', 'Notebook', 'Approve a protocol version by signing it', { body: SIGN, notes: 'Only an admin can approve.' });
 
+/* equipment */
+op('GET /equipment', 'Equipment', 'Instruments with their schedules', { query: 'retired' });
+op('GET /equipment/due', 'Equipment', 'Calibration, verification and maintenance that is due or overdue', { query: 'days:integer' });
+op('POST /equipment', 'Equipment', 'Add an instrument', { body: 'name! code kind manufacturer model serial location_id:integer notes' });
+op('GET /equipment/{id}', 'Equipment', 'One instrument with its schedules, its log and its history');
+op('PATCH /equipment/{id}', 'Equipment', 'Change an instrument, or take it out of service', { body: 'name kind manufacturer model serial location_id:integer notes status', notes: 'A change of status needs a reason in the x-change-reason header.' });
+op('POST /equipment/{id}/schedules', 'Equipment', 'Add a schedule to an instrument', { body: 'kind! interval_days:integer! name next_due' });
+op('PATCH /equipment/schedules/{id}', 'Equipment', 'Change or stop a schedule', { body: 'name interval_days:integer next_due active:boolean' });
+op('POST /equipment/{id}/events', 'Equipment', 'Write to the log of an instrument', { body: 'kind schedule_id:integer performed_on result performed_by certificate entry_id:integer note', notes: 'A log entry is never changed or removed. Work logged against a schedule moves its due date on, and a failed calibration or verification takes the instrument out of service.' });
+
+/* training */
+op('GET /training', 'Training', 'Training records', { query: 'user_id:integer protocol_id:integer' });
+op('GET /training/matrix', 'Training', 'Who is trained on the current version of each protocol');
+op('POST /training', 'Training', 'Record that a person was trained on a protocol, and sign it', { access: 'admin', body: 'user_id:integer! protocol_id:integer protocol_version_id:integer trained_on expires_on note password! comment' });
+op('POST /training/{id}/withdraw', 'Training', 'Withdraw a training record', { access: 'admin', body: 'reason!', notes: 'The record is kept and marked as withdrawn.' });
+
+/* deviations and change control */
+op('GET /deviations', 'Deviations and changes', 'Deviations', { query: 'status' });
+op('POST /deviations', 'Deviations and changes', 'Raise a deviation', { body: 'title! description occurred_on severity root_cause entry_id:integer equipment_id:integer protocol_id:integer sample_id:integer' });
+op('GET /deviations/{id}', 'Deviations and changes', 'One deviation with its actions and signatures');
+op('PATCH /deviations/{id}', 'Deviations and changes', 'Change an open deviation', { body: 'title description occurred_on severity root_cause entry_id:integer equipment_id:integer protocol_id:integer sample_id:integer' });
+op('POST /deviations/{id}/actions', 'Deviations and changes', 'Add a correction, a corrective action or a preventive action', { body: 'description! kind owner_id:integer due_on' });
+op('POST /deviations/actions/{id}/resolve', 'Deviations and changes', 'Finish or cancel an action', { body: 'status outcome' });
+op('POST /deviations/{id}/close', 'Deviations and changes', 'Close a deviation by signing it', { access: 'admin', body: SIGN, notes: 'Needs a root cause and no open action. A closed deviation can no longer be changed.' });
+op('GET /actions', 'Deviations and changes', 'Open actions', { query: 'mine' });
+op('GET /changes', 'Deviations and changes', 'Change requests for protocols', { query: 'status protocol_id:integer' });
+op('POST /changes', 'Deviations and changes', 'Ask for a change to a protocol', { body: 'protocol_id:integer! title! reason! proposed_body_md! impact retraining:boolean' });
+op('GET /changes/{id}', 'Deviations and changes', 'One change request');
+op('POST /changes/{id}/approve', 'Deviations and changes', 'Approve a change request by signing it', { access: 'admin', body: 'password! note', notes: 'Refused from the person who asked for the change. Writes the proposed text as the next version of the protocol, approved.' });
+op('POST /changes/{id}/reject', 'Deviations and changes', 'Reject a change request', { access: 'admin', body: 'note' });
+op('POST /changes/{id}/withdraw', 'Deviations and changes', 'Withdraw a change request', { notes: 'Only the person who asked, or an admin.' });
+
 /* files */
 op('GET /attachments', 'Files', 'Files attached to a record, with their signatures', { query: 'owner_kind! owner_id:integer!' });
 op('POST /attachments', 'Files', 'Attach a file to an entry, a sample or a result set', { query: 'owner_kind! owner_id:integer!', body: 'file' });
 op('GET /attachments/{id}', 'Files', 'Download an attached file', { query: 'download', returns: 'file' });
 op('POST /attachments/{id}/sign', 'Files', 'Sign an attached file', { body: 'password! meaning! comment' });
+op('POST /entries/{id}/instrument-file', 'Files', 'Attach an instrument file to an entry and read its plates into a result set', { query: 'dry_run equipment_id:integer name assay analyte unit run_date', body: 'file', notes: 'A plate layout can be sent in a second field called layout. With dry_run=1 the file is read and nothing is kept.' });
 
 /* results */
 op('GET /results', 'Results', 'Result sets');
@@ -181,6 +214,9 @@ const TAGS: [string, string][] = [
   ['Samples', 'Samples, their types, their lineage and their use log.'],
   ['Storage', 'Rooms, freezers, racks and boxes.'],
   ['Notebook', 'Entries, templates and versioned protocols, with signatures.'],
+  ['Equipment', 'Instruments, their schedules and their logs.'],
+  ['Training', 'Training records for protocols.'],
+  ['Deviations and changes', 'Deviations with their actions, and change requests for protocols.'],
   ['Files', 'Files attached to records.'],
   ['Results', 'Result sets from instruments and assays.'],
   ['Import', 'Bringing in samples and results from CSV and Excel files.'],

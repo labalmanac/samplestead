@@ -115,6 +115,8 @@ Part 11 reference: §11.10(d), (g), §11.300.
 
 ## How to read the "Missing" rows
 
-Some are roadmap items (signatures on results, finer roles, a review workflow). Some are deliberate: samplestead is one process and one file, and it leaves TLS, encryption at rest and backup of the host to the infrastructure around it. Some can never be software: training, procedures, identity checks, the decision that the system is fit for use.
+Some are roadmap items (signatures on results, finer roles, a review workflow). Some are deliberate: samplestead is one process and one file, and it leaves TLS, encryption at rest and backup of the host to the infrastructure around it. Some can never be software: procedures, identity checks, training on the system itself, the decision that the system is fit for use.
+
+Since 0.7.0 samplestead also keeps equipment records with calibration schedules, training records for the lab's protocols, deviations with corrective and preventive actions, and change requests for protocols. They are records and a few rules an admin can switch on. They are covered clause by clause in the [Part 11 mapping](part11-mapping.md) and the [ISO/IEC 17025 mapping](iso17025-mapping.md), and they do not change the gaps listed above.
 
 If a "Missing" row is a requirement for your work and you cannot cover it by procedure, samplestead is not the right system for that work today.

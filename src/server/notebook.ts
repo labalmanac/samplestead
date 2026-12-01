@@ -5,11 +5,13 @@ import { Ctx, audit } from './audit.js';
 import { AppError, DB, all, bad, get, notFound, now, run, tx } from './db.js';
 import { reindex } from './search.js';
 import { loadSecurity } from './auth.js';
+import { checkEquipmentForEntry, entryEquipment } from './equipment.js';
+import { checkTrainingForEntry } from './training.js';
 import { Signature, authorizeSignature, signaturesOf, writeSignature } from './signatures.js';
 
 /* ───────────────────────── protocols ───────────────────────── */
 
-export interface ProtocolVersion { id: number; protocol_id: number; version: number; body_md: string; change_note: string; created_by: number | null; created_at: string }
+export interface ProtocolVersion { id: number; protocol_id: number; version: number; body_md: string; change_note: string; created_by: number | null; created_at: string; retrain: number }
 export interface Protocol { id: number; name: string; archived: number; created_at: string }
 
 export function listProtocols(db: DB) {
@@ -71,17 +73,22 @@ export function createProtocol(ctx: Ctx, input: { name: string; body_md: string 
     return p;
   });
 }
-/** Protocol text is never edited in place. Saving creates the next version. */
-export function addProtocolVersion(ctx: Ctx, protocolId: number, input: { body_md: string; change_note?: string }) {
+/**
+ * Protocol text is never edited in place. Saving creates the next version. Where the lab asks for change
+ * control, a version is only written by the approval of a change request, which passes its code in `via`.
+ */
+export function addProtocolVersion(ctx: Ctx, protocolId: number, input: { body_md: string; change_note?: string }, via: { change?: string; retrain?: boolean } = {}) {
   return tx(ctx.db, () => {
     const p = getProtocol(ctx.db, protocolId);
+    if (!via.change && loadSecurity(ctx.db).require_change_control) throw bad(`"${p.name}" is under change control. Ask for the change under Change control, and an admin's approval writes the new version`);
     const latest = p.versions[0];
     if (latest.body_md === input.body_md) throw bad('Nothing changed since the latest version');
     const version = latest.version + 1;
-    run(ctx.db, 'INSERT INTO protocol_version (protocol_id, version, body_md, change_note, created_by, created_at) VALUES (?,?,?,?,?,?)',
-      protocolId, version, input.body_md, input.change_note ?? '', ctx.actor.id, now());
+    run(ctx.db, 'INSERT INTO protocol_version (protocol_id, version, body_md, change_note, created_by, created_at, retrain) VALUES (?,?,?,?,?,?,?)',
+      protocolId, version, input.body_md, input.change_note ?? '', ctx.actor.id, now(), via.retrain ? 1 : 0);
     reindex(ctx.db, 'protocol', protocolId, p.name, input.body_md);
-    audit(ctx, 'new_version', 'protocol', protocolId, { version: latest.version, body_md: latest.body_md }, { version, body_md: input.body_md, change_note: input.change_note ?? '' });
+    audit(ctx, 'new_version', 'protocol', protocolId, { version: latest.version, body_md: latest.body_md },
+      { version, body_md: input.body_md, change_note: input.change_note ?? '', ...(via.change ? { change_request: via.change, retrain: !!via.retrain } : {}) });
     return getProtocol(ctx.db, protocolId);
   });
 }
@@ -100,13 +107,15 @@ export interface Entry {
   id: number; title: string; entry_date: string; body_md: string; protocol_version_id: number | null;
   status: 'draft' | 'locked'; locked_at: string | null; created_by: number | null; created_at: string; updated_at: string;
 }
-export interface EntryInput { title: string; entry_date?: string; body_md?: string; protocol_version_id?: number | null; sample_ids?: number[] }
+export interface EntryInput { title: string; entry_date?: string; body_md?: string; protocol_version_id?: number | null; sample_ids?: number[]; equipment_ids?: number[] }
 
 function entrySnapshot(db: DB, id: number) {
   const e = get<Entry>(db, 'SELECT * FROM entry WHERE id = ?', id);
   if (!e) throw notFound('Entry');
   const sample_ids = all<{ sample_id: number }>(db, 'SELECT sample_id FROM entry_sample WHERE entry_id = ? ORDER BY sample_id', id).map((r) => r.sample_id);
-  return { ...e, sample_ids };
+  const equipment_ids = all<{ equipment_id: number }>(db, 'SELECT equipment_id FROM entry_equipment WHERE entry_id = ? ORDER BY equipment_id', id).map((r) => r.equipment_id);
+  // the key appears once an entry names equipment, so the history of entries without any reads as before
+  return { ...e, sample_ids, ...(equipment_ids.length ? { equipment_ids } : {}) };
 }
 export function getEntry(db: DB, id: number) {
   const e = entrySnapshot(db, id);
@@ -115,7 +124,7 @@ export function getEntry(db: DB, id: number) {
   const protocol = e.protocol_version_id ? getProtocolVersion(db, e.protocol_version_id) : null;
   const author = e.created_by ? get<{ display_name: string }>(db, 'SELECT display_name FROM person WHERE id = ?', e.created_by)?.display_name ?? null : null;
   const result_sets = all<{ id: number; name: string; assay: string }>(db, 'SELECT id, name, assay FROM result_set WHERE entry_id = ? ORDER BY id', id);
-  return { ...e, samples, protocol, author, attachments: listAttachments(db, 'entry', id), result_sets };
+  return { ...e, samples, equipment: entryEquipment(db, id), protocol, author, attachments: listAttachments(db, 'entry', id), result_sets };
 }
 export function listEntries(db: DB, opts: { q?: string; sample_id?: number; limit?: number; offset?: number } = {}) {
   const where: string[] = [];
@@ -144,6 +153,14 @@ function setEntrySamples(db: DB, id: number, sampleIds: number[]): void {
     run(db, 'INSERT INTO entry_sample (entry_id, sample_id) VALUES (?,?)', id, sid);
   }
 }
+/** Name the equipment an entry used. Instruments that are newly named are checked: in service, and in calibration where the lab asks. */
+export function setEntryEquipment(db: DB, id: number, equipmentIds: number[], entryDate: string): void {
+  const next = [...new Set(equipmentIds)];
+  const had = new Set(all<{ equipment_id: number }>(db, 'SELECT equipment_id FROM entry_equipment WHERE entry_id = ?', id).map((r) => r.equipment_id));
+  checkEquipmentForEntry(db, next.filter((e) => !had.has(e)), entryDate);
+  run(db, 'DELETE FROM entry_equipment WHERE entry_id = ?', id);
+  for (const eid of next) run(db, 'INSERT INTO entry_equipment (entry_id, equipment_id) VALUES (?,?)', id, eid);
+}
 export function createEntry(ctx: Ctx, input: EntryInput) {
   const title = String(input.title ?? '').trim();
   if (!title) throw bad('Entry title is required');
@@ -151,10 +168,12 @@ export function createEntry(ctx: Ctx, input: EntryInput) {
   if (!DATE.test(date)) throw bad('Entry date must be YYYY-MM-DD');
   return tx(ctx.db, () => {
     checkProtocolForEntry(ctx.db, input.protocol_version_id);
+    checkTrainingForEntry(ctx, input.protocol_version_id, 'write an entry that follows it');
     const t = now();
     const { id } = run(ctx.db, 'INSERT INTO entry (title, entry_date, body_md, protocol_version_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
       title, date, input.body_md ?? '', input.protocol_version_id ?? null, ctx.actor.id, t, t);
     setEntrySamples(ctx.db, id, input.sample_ids ?? []);
+    if (input.equipment_ids?.length) setEntryEquipment(ctx.db, id, input.equipment_ids, date);
     reindex(ctx.db, 'entry', id, title, input.body_md ?? '');
     audit(ctx, 'create', 'entry', id, null, entrySnapshot(ctx.db, id));
     return getEntry(ctx.db, id);
@@ -168,11 +187,12 @@ export function updateEntry(ctx: Ctx, id: number, patch: Partial<EntryInput>) {
     if (!title) throw bad('Entry title is required');
     const date = patch.entry_date ?? before.entry_date;
     if (!DATE.test(date)) throw bad('Entry date must be YYYY-MM-DD');
-    if (patch.protocol_version_id != null && patch.protocol_version_id !== before.protocol_version_id) checkProtocolForEntry(ctx.db, patch.protocol_version_id);
+    if (patch.protocol_version_id != null && patch.protocol_version_id !== before.protocol_version_id) { checkProtocolForEntry(ctx.db, patch.protocol_version_id); checkTrainingForEntry(ctx, patch.protocol_version_id, 'write an entry that follows it'); }
     else if (patch.protocol_version_id != null) getProtocolVersion(ctx.db, patch.protocol_version_id);
     run(ctx.db, 'UPDATE entry SET title = ?, entry_date = ?, body_md = ?, protocol_version_id = ?, updated_at = ? WHERE id = ?',
       title, date, patch.body_md ?? before.body_md, patch.protocol_version_id === undefined ? before.protocol_version_id : patch.protocol_version_id, now(), id);
     if (patch.sample_ids) setEntrySamples(ctx.db, id, patch.sample_ids);
+    if (patch.equipment_ids) setEntryEquipment(ctx.db, id, patch.equipment_ids, date);
     reindex(ctx.db, 'entry', id, title, patch.body_md ?? before.body_md);
     audit(ctx, 'update', 'entry', id, before, entrySnapshot(ctx.db, id));
     return getEntry(ctx.db, id);
@@ -188,6 +208,7 @@ export function lockEntry(ctx: Ctx, id: number, sign: { password: unknown; comme
     const before = entrySnapshot(ctx.db, id);
     if (before.status === 'locked') throw bad('This entry is already locked');
     checkProtocolForEntry(ctx.db, before.protocol_version_id);
+    checkTrainingForEntry(ctx, before.protocol_version_id, 'lock an entry that follows it');
     run(ctx.db, `UPDATE entry SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ?`, now(), now(), id);
     audit(ctx, 'lock', 'entry', id, { status: 'draft' }, { status: 'locked' });
     // the author signs for having written it; anyone else who closes it signs for taking responsibility

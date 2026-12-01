@@ -46,7 +46,7 @@ location(id, parent_id, name, kind, grid_rows, grid_cols, notes, archived)
 entry(id, title, entry_date, body_md, protocol_version_id, status, locked_at, created_by, created_at, updated_at)
 entry_sample(entry_id, sample_id)
 protocol(id, name, archived, created_at), protocol_version(id, protocol_id, version, body_md, change_note, created_by, created_at)
-result_set(id, name, assay, run_date, entry_id, notes, created_by, created_at)
+result_set(id, name, assay, run_date, entry_id, equipment_id, notes, created_by, created_at)
 result(id, result_set_id, sample_id, well, analyte, value, text_value, unit, compound, dose, dose_unit, replicate, extra JSON)
   - one row per measurement. well is a plate position such as C7.
 sample_event(id, sample_id, kind, amount, unit, note, actor_name, at)
@@ -56,8 +56,24 @@ order_item(id, name, sample_id, supplier, catalog_number, quantity, unit, note, 
 entry_review(id, entry_id, reviewer_id, reviewer_name, comment, created_at)
   - a second person's sign-off on a locked entry.
 signature(id, entity, entity_id, signer_id, signer_name, meaning, comment, record_hash, signed_at)
-  - electronic signatures. entity is entry (entity_id = entry.id), protocol_version (an approval, entity_id = protocol_version.id) or attachment (entity_id = attachment.id). meaning is authorship, responsibility, review or approval.
+  - electronic signatures. entity is entry (entity_id = entry.id), protocol_version (an approval, entity_id = protocol_version.id), attachment (entity_id = attachment.id), training_record, deviation or change_request. meaning is authorship, responsibility, review or approval.
 attachment(id, filename, mime, size, sha256, owner_kind, owner_id, created_by, created_at)
+equipment(id, code, name, kind, manufacturer, model, serial, location_id, status, notes, created_at)
+  - instruments. code is the human identifier, for example EQ-0003. status is in_service, out_of_service or retired.
+equipment_schedule(id, equipment_id, kind, name, interval_days, next_due, active)
+  - kind is calibration, verification or maintenance. Overdue means active = 1 and next_due < date('now').
+equipment_event(id, equipment_id, schedule_id, kind, performed_on, result, performed_by, certificate, entry_id, note, actor_name, at)
+  - the log of an instrument. result is pass, adjusted or fail for a calibration or a verification.
+entry_equipment(entry_id, equipment_id)
+  - the equipment a notebook entry used.
+training_record(id, user_id, protocol_id, protocol_version_id, trained_on, expires_on, trainer_name, note, withdrawn_at, withdrawn_reason)
+  - who was trained on which protocol. Current means withdrawn_at IS NULL and expires_on is empty or not yet past. Join user_id to person.id.
+deviation(id, code, title, description, occurred_on, severity, status, root_cause, entry_id, equipment_id, protocol_id, sample_id, raised_by, raised_at, closed_at)
+  - something that did not go as the procedure says. code is for example DEV-0002. severity is minor, major or critical. status is open or closed.
+capa_action(id, deviation_id, kind, description, owner_id, due_on, status, outcome, done_at, done_by)
+  - corrective and preventive actions of a deviation. kind is correction, corrective or preventive. status is open, done or cancelled.
+change_request(id, code, protocol_id, base_version, title, reason, impact, retraining, status, requested_by_name, requested_at, decided_by_name, decided_at, decision_note, protocol_version_id)
+  - a proposed change to a protocol. status is open, approved, rejected or withdrawn. protocol_version_id is the version an approval wrote.
 audit(id, at, actor_id, actor_name, via, action, entity, entity_id, before JSON, after JSON, reason)
   - the change history of every record. entity is sample, entry, protocol, location, sample_type, result_set and so on.
 person(id, display_name, role, active)
