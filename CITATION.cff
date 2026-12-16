@@ -1,3 +1,5 @@
+# How this file is used, and how a DOI is added once the repository is linked to Zenodo: docs/citing.md
+# version and date-released must match package.json and CHANGELOG.md (checked by npm test and by the release workflow).
 cff-version: 1.2.0
 message: "If you use samplestead in work you publish, please cite it as below."
 type: software
@@ -5,7 +7,7 @@ title: "samplestead"
 abstract: "A small lab notebook and sample tracker (ELN-LIMS) with a data assistant that answers questions by building live views."
 authors:
   - name: "The samplestead contributors"
-version: 0.7.0
+version: 0.8.0
 date-released: "2026-12-01"
 license: MIT
 repository-code: "https://github.com/labalmanac/samplestead"

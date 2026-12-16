@@ -28,9 +28,14 @@ What a pull request needs:
 4. **The brand rules.** The look and the wording follow [docs/brand.md](docs/brand.md), and `test/brand.test.ts` checks what a machine can check.
 5. **A schema change is a new migration.** Add it to the end of `MIGRATIONS` in `src/server/db.ts`. Never edit a migration that has been released.
 6. **A line in `src/server/openapi.ts`** for a new API route, so it is described at `/api/docs`. A route without one still appears there, marked as not described.
-7. **A line in `CHANGELOG.md`** when someone running samplestead would notice the change.
+7. **A line in `CHANGELOG.md`** when someone running samplestead would notice the change. Put it under "Unreleased" at the top.
+8. **Documentation next to the code.** The documentation site is built from `README.md` and the Markdown under `docs/`, so a new `.md` file there becomes a page. `npm run docs:build` writes the site to `_site/` and fails on a broken link or anchor, and `npm test` runs the same check.
 
 Keep pull requests small enough to review, and say in the description what you tested.
+
+## Releases
+
+Maintainers make a release by pushing a version tag. The steps, and the files that must agree on the version, are in [docs/releases.md](docs/releases.md).
 
 ## Code of conduct
 

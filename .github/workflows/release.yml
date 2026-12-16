@@ -1,0 +1,76 @@
+# Makes a release when a tag like v0.5.0 is pushed.
+#
+# The release carries the package (the file `npm pack` makes), a CycloneDX bill of materials,
+# SHA-256 checksums, and two signed attestations: where and how the package was built (SLSA build
+# provenance) and the bill of materials bound to the package. The attestations are signed through
+# Sigstore with the identity of this workflow run, so there is no signing key to keep or to lose.
+# docs/releases.md says how to make a release and how to check one.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the release and attach files
+      id-token: write      # the signing identity of this run
+      attestations: write  # store the attestations with the repository
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      # the tag, package.json, CITATION.cff and CHANGELOG.md must name the same version
+      - name: Check the version and write the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node .github/scripts/release-check.mjs "$TAG" --notes "$RUNNER_TEMP/notes.md"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build the package
+        run: |
+          mkdir release
+          npm pack --pack-destination release
+      - name: Bill of materials
+        run: |
+          npm run sbom
+          mv sbom.cdx.json "release/samplestead-$VERSION.cdx.json"
+      - name: Attest where the package was built
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.tgz
+      - name: Attest the bill of materials
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.tgz
+          sbom-path: release/samplestead-${{ env.VERSION }}.cdx.json
+      # the same attestations as files, so a release can be checked without asking GitHub
+      - name: Keep the attestations with the release
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          cp "$PROVENANCE" "release/samplestead-$VERSION.provenance.sigstore.json"
+          cp "$SBOM" "release/samplestead-$VERSION.sbom.sigstore.json"
+          cd release
+          sha256sum samplestead-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "samplestead $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

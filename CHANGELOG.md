@@ -2,6 +2,16 @@
 
 Changes that matter to someone running samplestead. Dates are release dates.
 
+## 0.8.0 (2026-12-01)
+
+Releases that can be checked, a documentation site and how to cite samplestead.
+
+### Added
+
+- **Signed releases.** A release is now built by a workflow when a version tag is pushed. It carries the package, a CycloneDX bill of materials, checksums, and attestations of where the package was built and what it contains, signed through Sigstore. [docs/releases.md](docs/releases.md) says how to check a download. No release has been made this way yet.
+- **A documentation site**, built from the README and `docs/` with `npm run docs:build`.
+- **How to cite samplestead**: [docs/citing.md](docs/citing.md), with the steps for a DOI through Zenodo, and a draft paper in `paper/`.
+
 ## 0.7.0 (2026-12-01)
 
 Lab workflow records: equipment, training, deviations, change control and instrument files. As before, nothing here makes a claim about any regulation: see [docs/compliance](docs/compliance/README.md).
